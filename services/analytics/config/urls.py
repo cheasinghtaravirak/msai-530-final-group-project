@@ -6,4 +6,5 @@ urlpatterns = [
     path("health", health),
     path("", include("reporting.urls")),
     path("", include("jobs.urls")),
+    path("", include("forecasting.urls")),
 ]
