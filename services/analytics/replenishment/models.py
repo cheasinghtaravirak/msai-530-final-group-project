@@ -50,7 +50,10 @@ class Recommendation(models.Model):
         EXPIRED = "EXPIRED"
 
     recommendation_id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    run = models.ForeignKey(ForecastRun, on_delete=models.PROTECT, related_name="recommendations")
+    # NULL when the forecast failed and J5 used the 28-day average instead (design doc §11.2).
+    run = models.ForeignKey(
+        ForecastRun, on_delete=models.PROTECT, related_name="recommendations", null=True, blank=True
+    )
     branch_id = models.CharField(max_length=10)
     sku = models.CharField(max_length=SKU_MAX_LENGTH)
     type = models.CharField(max_length=8, choices=Type.choices)

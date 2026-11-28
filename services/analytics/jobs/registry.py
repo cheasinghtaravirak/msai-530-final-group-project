@@ -1,6 +1,6 @@
 """The jobs Analytics runs (design doc §8.2). Each job returns a short message for job_run.
 
-J2, J3 and J6 are built. The others are placeholders until Phase 4.
+J2, J3, J5 and J6 are built. The others are placeholders until Phase 4.
 """
 
 import logging
@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from django.utils import timezone
 from forecasting.job import run_forecast
+from replenishment.job import run_replenishment
 from reporting import rollups
 
 log = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ def forecast() -> str:  # J3
 
 
 def replenishment() -> str:  # J5
-    return "placeholder: replenishment not implemented yet"
+    return run_replenishment(timezone.localdate())
 
 
 def briefing() -> str:  # J7, LLM

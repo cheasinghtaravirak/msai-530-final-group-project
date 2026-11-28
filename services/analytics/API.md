@@ -167,7 +167,7 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
 }
 ```
 
-`type` is `REORDER` (with `supplier_id`) or `TRANSFER` (with `source_branch_id`). Transfers are deferred, so the demo shows only reorders. `fallback` is true when the forecast failed and the 28-day average was used instead (design doc §11.2).
+`type` is `REORDER` (with `supplier_id`) or `TRANSFER` (with `source_branch_id`). Transfers are deferred, so the demo shows only reorders. `fallback` is true when the forecast failed and the 28-day average was used instead (design doc §11.2). Those suggestions have `run_id: null`. J5 expires every `PENDING` suggestion before writing new ones, so the list always comes from the latest run.
 
 ### `POST /recommendations/{id}/decision`
 
