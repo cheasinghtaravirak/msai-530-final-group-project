@@ -1,12 +1,13 @@
 """The jobs Analytics runs (design doc §8.2). Each job returns a short message for job_run.
 
-J2 and J6 are built (Phase 3). The others are placeholders until Phase 4.
+J2, J3 and J6 are built. The others are placeholders until Phase 4.
 """
 
 import logging
 from collections.abc import Callable
 
 from django.utils import timezone
+from forecasting.job import run_forecast
 from reporting import rollups
 
 log = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ def month_close() -> str:  # J6, 4th of the month
 
 
 def forecast() -> str:  # J3
-    return "placeholder: forecast not implemented yet"
+    return run_forecast(timezone.localdate())
 
 
 def replenishment() -> str:  # J5

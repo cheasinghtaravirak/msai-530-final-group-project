@@ -148,7 +148,7 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
 }
 ```
 
-`method` is `HOLT_WINTERS`, `WEEKDAY_AVG` or `FALLBACK`. `wape` scores the previous run against actuals. `baseline_wape` is the "same weekday last week" baseline the chart shows next to it (design doc §9.2). The band is 80%.
+`method` is the method used for this SKU: `HOLT_WINTERS` (8+ weeks of history), `WEEKDAY_AVG` (2–8 weeks) or `FALLBACK` (region and category average). `wape` is a backtest inside the run: the model is refit with the last 14 days held out and scored on them as weekly totals per SKU (the grain reorders use), over all series. `baseline_wape` scores the "same weekday last week" baseline on the same days (design doc §9.2). The band is 80%. Days without sales are returned as `units: 0`. 404 `NOT_FOUND` when no finished run covers this branch and SKU.
 
 ## Recommendations
 

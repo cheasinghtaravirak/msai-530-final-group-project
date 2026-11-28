@@ -23,6 +23,7 @@ class ForecastRun(models.Model):
     horizon_days = models.PositiveSmallIntegerField(default=14)
     status = models.CharField(max_length=7, choices=Status.choices, default=Status.RUNNING)
     wape = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
+    baseline_wape = models.DecimalField(max_digits=7, decimal_places=4, null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -36,6 +37,7 @@ class DemandForecast(models.Model):
     branch_id = models.CharField(max_length=10)
     sku = models.CharField(max_length=SKU_MAX_LENGTH)
     target_date = models.DateField()
+    method = models.CharField(max_length=12, choices=ForecastRun.Method.choices)
     units_low = models.DecimalField(max_digits=10, decimal_places=2)
     units_mid = models.DecimalField(max_digits=10, decimal_places=2)
     units_high = models.DecimalField(max_digits=10, decimal_places=2)
