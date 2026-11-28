@@ -7,8 +7,12 @@ from forecasting.models import DemandForecast, ForecastRun
 from replenishment.job import run_replenishment, suggest
 from replenishment.models import Recommendation, SupplierTerms
 from reporting.models import AggSalesDaily, StockCurrent
+from rest_framework.test import APIClient
 
-BRANCH = "BR-9901"
+from retail_common.auth import BRANCH_MANAGER, CASHIER, TokenUser
+from retail_common.models import Outbox
+
+BRANCH, OTHER_BRANCH = "BR-9901", "BR-9902"
 LOW, ENOUGH, NO_SUPPLIER = "TEST-LOW", "TEST-ENOUGH", "TEST-NOSUP"
 TODAY = date(2026, 3, 10)
 
@@ -86,3 +90,67 @@ def test_without_a_recent_forecast_the_28_day_average_is_used():
     rec = Recommendation.objects.get(branch_id=BRANCH, status="PENDING")
     assert (rec.sku, rec.run_id, rec.suggested_qty) == (LOW, None, 24)  # D 20, safety 0, need 18 -> 2 packs
     assert "28-day average" in rec.reason and "FALLBACK" in message
+
+
+def client_for(role, branch_id=BRANCH):
+    client = APIClient()
+    client.force_authenticate(TokenUser(id=str(uuid.uuid4()), roles=[{"role": role, "branch_id": branch_id}]))
+    return client
+
+
+def pending(sku=LOW, branch_id=BRANCH, qty=24):
+    return Recommendation.objects.create(
+        branch_id=branch_id, sku=sku, type="REORDER", suggested_qty=qty, supplier_id=uuid.uuid4(), reason="r"
+    )
+
+
+@pytest.mark.django_db
+def test_list_shows_only_the_managers_branches():
+    mine, _ = pending(), pending(branch_id=OTHER_BRANCH)
+
+    body = client_for(BRANCH_MANAGER).get("/recommendations").json()
+
+    assert [r["recommendation_id"] for r in body["results"]] == [str(mine.recommendation_id)]
+    assert body["results"][0]["fallback"] is True  # no run
+    assert client_for(BRANCH_MANAGER).get("/recommendations", {"branch_id": OTHER_BRANCH}).status_code == 403
+
+
+@pytest.mark.django_db
+def test_edited_decision_publishes_the_final_qty_once():
+    rec = pending()
+    manager = client_for(BRANCH_MANAGER)
+    url = f"/recommendations/{rec.recommendation_id}/decision"
+
+    response = manager.post(url, {"outcome": "EDITED", "final_qty": 36, "note": "Promo"}, format="json")
+
+    assert response.status_code == 201 and response.json()["final_qty"] == 36
+    rec.refresh_from_db()
+    assert rec.status == "EDITED"
+    event = Outbox.objects.get(event_type="replenishment.approved", key=str(rec.recommendation_id))
+    assert event.envelope["payload"] | {"approved_by": "x", "approved_at": "x"} == {
+        "recommendation_id": str(rec.recommendation_id),
+        "type": "REORDER",
+        "branch_id": BRANCH,
+        "sku": LOW,
+        "qty": 36,
+        "supplier_id": str(rec.supplier_id),
+        "source_branch_id": None,
+        "approved_by": "x",
+        "approved_at": "x",
+    }
+    again = manager.post(url, {"outcome": "APPROVED"}, format="json")
+    assert again.status_code == 409 and again.json()["error"]["code"] == "ALREADY_DECIDED"
+
+
+@pytest.mark.django_db
+def test_reject_publishes_nothing_and_bad_decisions_are_refused():
+    rec = pending()
+    url = f"/recommendations/{rec.recommendation_id}/decision"
+    manager = client_for(BRANCH_MANAGER)
+
+    assert manager.post(url, {"outcome": "EDITED"}, format="json").status_code == 400
+    assert manager.post(url, {"outcome": "APPROVED", "final_qty": 5}, format="json").status_code == 400
+    assert client_for(BRANCH_MANAGER, OTHER_BRANCH).post(url, {"outcome": "REJECTED"}, format="json").status_code == 403
+    assert client_for(CASHIER).post(url, {"outcome": "REJECTED"}, format="json").status_code == 403
+    assert manager.post(url, {"outcome": "REJECTED"}, format="json").json()["final_qty"] == 0
+    assert not Outbox.objects.filter(key=str(rec.recommendation_id)).exists()
