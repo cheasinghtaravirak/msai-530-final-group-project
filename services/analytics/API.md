@@ -154,7 +154,7 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
 
 ### `GET /recommendations?branch_id=&status=PENDING`
 
-`status` defaults to `PENDING`. Other values are `APPROVED`, `EDITED`, `REJECTED` and `EXPIRED`.
+`status` defaults to `PENDING`. Other values are `APPROVED`, `EDITED`, `REJECTED` and `EXPIRED`. Without `branch_id`, it lists every branch the caller can see (all of them for HQ, the token's branches for a manager). `name` is the product name.
 
 ```json
 {
@@ -175,7 +175,7 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
 {"outcome": "EDITED", "final_qty": 36, "note": "Promo ends Friday"}
 ```
 
-`outcome` is `APPROVED`, `EDITED` or `REJECTED`. `final_qty` is required for `EDITED` and defaults to `suggested_qty` for `APPROVED`. Returns 201:
+`outcome` is `APPROVED`, `EDITED` or `REJECTED`. `final_qty` is required for `EDITED` and defaults to `suggested_qty` for `APPROVED`; a different `final_qty` with `APPROVED` is a 400 (use `EDITED`). `REJECTED` stores `final_qty` 0 and publishes nothing. A manager can only decide for their own branches (403). Returns 201:
 
 ```json
 {"recommendation_id": "c0a1…", "outcome": "EDITED", "final_qty": 36, "note": "Promo ends Friday",
