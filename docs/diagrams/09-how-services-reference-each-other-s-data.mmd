@@ -1,0 +1,27 @@
+flowchart LR
+  subgraph holders[Holds the ID]
+    SO["sales_order · order_db"]
+    OL["order_line · order_db"]
+    SL["stock_level · inventory_db"]
+    PO["purchase_order · inventory_db"]
+    FSL["fact_sales_line · analytics_db"]
+    RC["recommendation · analytics_db"]
+    DC["decision · analytics_db"]
+  end
+  subgraph owners[Owner]
+    BR(["branch · Admin"])
+    US(["app_user · Admin"])
+    SK(["sku · Catalog"])
+    SU(["supplier · Catalog"])
+    OR(["sales_order · Order"])
+    RE(["recommendation · Analytics"])
+  end
+  SO -.->|branch_id| BR
+  SO -.->|cashier_id| US
+  OL -.->|sku| SK
+  SL -.->|branch_id, sku| BR & SK
+  PO -.->|supplier_id| SU
+  PO -.->|recommendation_id| RE
+  FSL -.->|order_id| OR
+  RC -.->|branch_id, sku| BR & SK
+  DC -.->|decided_by| US

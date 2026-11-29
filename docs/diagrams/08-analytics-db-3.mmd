@@ -1,0 +1,25 @@
+erDiagram
+  FORECAST_RUN ||--o{ AI_BRIEFING : "summarised in"
+  RECOMMENDATION ||--o| AI_EXPLANATION : "explained by"
+  AI_BRIEFING {
+    uuid briefing_id PK
+    string branch_id UK "with briefing_date; ALL for the company briefing"
+    date briefing_date UK
+    uuid run_id FK "forecast run the numbers came from"
+    string model "e.g. claude-opus-5-5, or TEMPLATE"
+    string prompt_version "e.g. briefing-v1"
+    jsonb input_json "exact numbers sent to the LLM"
+    jsonb output_json "headline, highlights, risks, actions"
+    string status "OK, FALLBACK, FAILED"
+    int latency_ms
+    timestamp created_at
+  }
+  AI_EXPLANATION {
+    uuid recommendation_id PK
+    string model
+    string prompt_version
+    jsonb input_json
+    string text
+    string status "OK, FALLBACK"
+    timestamp created_at
+  }

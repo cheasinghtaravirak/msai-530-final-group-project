@@ -1,0 +1,45 @@
+flowchart LR
+  subgraph Client
+    FE["Web app (React)<br/>HQ · Manager · Cashier"]
+  end
+
+  GW["API Gateway<br/>(Nginx)"]
+
+  subgraph Services
+    ADM["Admin<br/>auth · branches · users"]
+    CAT["Catalog<br/>products · prices · suppliers"]
+    INV["Inventory<br/>stock · receipts · transfers · POs"]
+    ORD["Order<br/>POS sales · refunds"]
+    ANA["Analytics<br/>reporting · forecasting · replenishment · insights"]
+  end
+
+  subgraph Data
+    ADB[(admin_db)]
+    CDB[(catalog_db)]
+    IDB[(inventory_db)]
+    ODB[(order_db)]
+    XDB[(analytics_db)]
+  end
+
+  MQ{{"Kafka<br/>one topic per event type"}}
+
+  FE -->|HTTPS + JWT| GW
+  GW --> ADM & CAT & INV & ORD & ANA
+
+  ADM --- ADB
+  CAT --- CDB
+  INV --- IDB
+  ORD --- ODB
+  ANA --- XDB
+
+  LLM["Claude (Anthropic)<br/>via the Claude Agent SDK"]
+  ANA -->|"S8 generate briefing / explanation"| LLM
+
+  ORD -->|"S6 price lookup on cache miss"| CAT
+
+  ADM -.->|events| MQ
+  CAT -.->|events| MQ
+  INV -.->|events| MQ
+  ORD -.->|events| MQ
+  ANA -.->|events| MQ
+  MQ -.->|events| INV & ORD & ANA

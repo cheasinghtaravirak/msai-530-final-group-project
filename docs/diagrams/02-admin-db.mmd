@@ -1,0 +1,34 @@
+erDiagram
+  SHOP ||--|{ BRANCH : operates
+  APP_USER ||--o{ ROLE_GRANT : "is granted"
+  BRANCH |o--o{ ROLE_GRANT : "scopes"
+  SHOP {
+    uuid shop_id PK
+    string name
+    string base_currency "USD"
+  }
+  BRANCH {
+    string branch_id PK "BR-01"
+    uuid shop_id FK
+    string name
+    string address
+    string region "PHNOM_PENH, SIEM_REAP, ..."
+    string timezone "Asia/Phnom_Penh"
+    string status "OPEN, CLOSED"
+    date opened_on
+  }
+  APP_USER {
+    uuid user_id PK
+    string email UK
+    string password_hash
+    string full_name
+    string status "ACTIVE, DISABLED"
+  }
+  ROLE_GRANT {
+    uuid grant_id PK
+    uuid user_id FK
+    string role_code "HQ_ADMIN, BRANCH_MANAGER, CASHIER"
+    string branch_id FK "null for HQ_ADMIN"
+    timestamp granted_at
+    timestamp revoked_at
+  }
