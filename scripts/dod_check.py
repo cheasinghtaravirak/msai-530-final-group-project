@@ -3,9 +3,12 @@
     python3 scripts/dod_check.py                       # gateway on http://localhost:8080
     GATEWAY_PORT=8090 python3 scripts/dod_check.py
 
-Items 2 and 3 are scripts/smoke.py, which this runs first. Item 6 approves one reorder suggestion
-and receives its purchase order in full, so that stock really moves. Menus (item 1) are checked as
-the role grants and branch scope the web app builds them from.
+Items 2 and 3 are scripts/smoke.py, which this runs first. Item 1 checks the role grants and branch
+scope the web app builds its menus from, not the menus themselves. Items 6 and 7 fail on a template
+FALLBACK, and print the model, so a run with LLM_PROVIDER=fake says so.
+
+It changes data: item 6 approves the largest pending reorder at BR-01 and receives its purchase
+order in full, and the smoke test makes and refunds a sale. Run it on a freshly seeded stack.
 """
 
 import argparse
@@ -13,6 +16,7 @@ import os
 import subprocess
 import sys
 import uuid
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -59,13 +63,22 @@ def roles_and_scope(base_url: str):
 
 
 def reports(hq, manager) -> None:
-    days = manager("GET", f"/analytics/reports/sales?branch_id={BRANCH}&grain=day&from=2026-05-01&to=2026-05-31")
-    months = hq("GET", "/analytics/reports/sales?scope=company&grain=month&from=2026-05")
-    compare = hq("GET", "/analytics/reports/branches/compare?month=2026-06")
-    assert days["count"] == 31 and len(months["results"]) >= 6 and compare["count"] == 5, (days, months, compare)
+    """The seed loads about 6 months ending yesterday, so check the last full month and the 5 before it."""
+    first_of_this_month = date.today().replace(day=1)
+    last_month_end = first_of_this_month - timedelta(days=1)
+    last_month = last_month_end.strftime("%Y-%m")
+    six_ago = (first_of_this_month - timedelta(days=150)).strftime("%Y-%m")
+    days = manager(
+        "GET",
+        f"/analytics/reports/sales?branch_id={BRANCH}&grain=day&from={last_month}-01&to={last_month_end}",
+    )
+    months = hq("GET", f"/analytics/reports/sales?scope=company&grain=month&from={six_ago}&to={last_month}")
+    compare = hq("GET", f"/analytics/reports/branches/compare?month={last_month}")
+    assert days["count"] == last_month_end.day, days
+    assert len(months["results"]) >= 5 and compare["count"] == 5, (months, compare)
     step(
-        f"4 reports: 31 days of May at {BRANCH}, {len(months['results'])} company months, 5 branches compared"
-        f" (June: {', '.join(r['branch_id'] + ' $' + r['revenue'] for r in compare['results'])})"
+        f"4 reports: {days['count']} days of {last_month} at {BRANCH}, {len(months['results'])} company months,"
+        f" 5 branches compared ({', '.join(r['branch_id'] + ' $' + r['revenue'] for r in compare['results'])})"
     )
 
 
@@ -79,7 +92,7 @@ def forecast_and_reorder(manager) -> None:
     step(f"5 forecast for {sku}: {run['method']}, WAPE {run['wape']} vs baseline {run['baseline_wape']}")
 
     why = manager("POST", f"/analytics/recommendations/{rec['recommendation_id']}/explain")
-    assert why["text"].strip(), why
+    assert why["status"] == "OK" and why["text"].strip(), why  # FALLBACK means the LLM did not answer
     step(f'6 "Why?" for {sku} ({why["status"]}, {why["model"]}): {why["text"][:90]}...')
 
     def on_hand() -> int:
@@ -106,7 +119,7 @@ def briefings(hq, manager) -> None:
     branch = manager("GET", f"/analytics/briefings?branch_id={BRANCH}")
     company = hq("GET", "/analytics/briefings?branch_id=ALL")
     for b in (branch, company):
-        assert b["output"]["headline"], b
+        assert b["status"] == "OK" and b["output"]["headline"], b
     step(f"7 briefings for {BRANCH} ({branch['status']}, {branch['model']}) and the company ({company['status']})")
 
 
