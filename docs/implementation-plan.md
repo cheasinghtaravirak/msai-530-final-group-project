@@ -329,7 +329,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 - [ ] Then: help with the failure demo scripts (Phase 5)
 
 ### M1
-- [ ] Branch dashboard: today so far, last 30 days, this month vs last; briefing card (today so far and briefing built)
+- [x] Branch dashboard: today so far, last 30 days, this month vs last; briefing card
 - [x] Company dashboard and branch comparison table and chart; company briefing card
 - [x] Forecast vs actual chart (SKU picker, 14-day low/high band, WAPE badge)
 - [x] Reorder suggestions: table with approve / edit quantity / reject and an expandable "Why?"

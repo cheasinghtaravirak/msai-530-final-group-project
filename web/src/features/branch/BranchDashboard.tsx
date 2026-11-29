@@ -1,13 +1,15 @@
-import { Anchor, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Table, Text, Title } from "@mantine/core";
 import { IconBuildingStore } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { api } from "../../api/client";
 import type { Page, SalesPeriod, StockRow } from "../../api/types";
 import { useBranch } from "../../auth/BranchContext";
-import { EmptyState, ErrorState, formatMoney, PageHeader, StatTile } from "../../ui";
+import { fromCents } from "../../money";
+import { EmptyState, ErrorState, formatMoney, PageHeader, StatTile, today } from "../../ui";
 import { BriefingCard } from "../insights/BriefingCard";
 import { usePendingRecommendations } from "./ReorderPage";
 
@@ -34,6 +36,14 @@ export function BranchDashboard() {
     <Stack gap="xl">
       <PageHeader title="Branch dashboard" description={`Showing ${branchId}.`} />
       <TodaySoFar branchId={branchId} />
+      <Grid gutter="lg">
+        <Grid.Col span={{ base: 12, md: 7 }}>
+          <LastThirtyDays branchId={branchId} />
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, md: 5 }}>
+          <MonthVsLast branchId={branchId} />
+        </Grid.Col>
+      </Grid>
       <Grid gutter="lg">
         <Grid.Col span={{ base: 12, md: 7 }}>
           <BriefingCard branchId={branchId} />
@@ -72,6 +82,180 @@ function TodaySoFar({ branchId }: { branchId: string }) {
         <StatTile label="Average basket" value={show((d) => formatMoney(d.avg_basket))} />
       </SimpleGrid>
     </Stack>
+  );
+}
+
+const DAY_MS = 86_400_000;
+/** Revenue can be negative on a day of refunds, which toCents (built for cash entered at the till) rejects. */
+const cents = (amount: string) => Math.round(Number(amount) * 100);
+
+function shiftDay(day: string, days: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+function useSalesReport(branchId: string, grain: "day" | "month", from: string, to: string) {
+  return useQuery({
+    queryKey: ["sales-report", branchId, grain, from, to],
+    queryFn: () => {
+      const params = new URLSearchParams({ scope: "branch", branch_id: branchId, grain, from, to });
+      return api<Page<SalesPeriod>>(`/analytics/reports/sales?${params}`);
+    },
+  });
+}
+
+function LastThirtyDays({ branchId }: { branchId: string }) {
+  const last = today();
+  const first = shiftDay(last, -29);
+  const report = useSalesReport(branchId, "day", first, last);
+  const byDay = new Map(report.data?.results.map((r) => [r.period, r]));
+  // A day without sales has no row: show it as zero, so the bars keep their place.
+  const data = Array.from({ length: 30 }, (_, i) => {
+    const day = shiftDay(first, i);
+    return { day, label: day.slice(5), revenue: Number(byDay.get(day)?.revenue ?? 0) };
+  });
+  const rows = report.data?.results ?? [];
+  const total = fromCents(rows.reduce((sum, r) => sum + cents(r.revenue), 0));
+  const orders = rows.reduce((sum, r) => sum + r.orders, 0);
+
+  return (
+    <Card h="100%">
+      <Stack gap="md">
+        <div>
+          <Title order={3}>Last 30 days</Title>
+          <Text size="sm" c="dimmed">
+            {report.data ? `${formatMoney(total)} from ${orders} orders, today included` : " "}
+          </Text>
+        </div>
+        {report.error && <ErrorState error={report.error} onRetry={() => report.refetch()} />}
+        <div style={{ height: 200 }} role="img" aria-label="Revenue per day for the last 30 days">
+          {report.data && (
+            <ResponsiveContainer>
+              <BarChart data={data}>
+                <CartesianGrid vertical={false} stroke="var(--app-hairline)" />
+                <XAxis
+                  dataKey="label"
+                  interval={6}
+                  tick={{ fontSize: 12, fill: "var(--mantine-color-dimmed)" }}
+                  stroke="var(--app-hairline)"
+                />
+                <YAxis
+                  width={48}
+                  tickFormatter={(v: number) => (v >= 1000 ? `$${Math.round(v / 100) / 10}k` : `$${v}`)}
+                  tick={{ fontSize: 12, fill: "var(--mantine-color-dimmed)" }}
+                  stroke="none"
+                />
+                <Tooltip
+                  formatter={(v: number) => [formatMoney(v.toFixed(2)), "Revenue"]}
+                  labelFormatter={(_, payload) => payload?.[0]?.payload.day ?? ""}
+                  cursor={{ fill: "var(--mantine-color-default-hover)" }}
+                  contentStyle={{
+                    background: "var(--app-surface)",
+                    border: "1px solid var(--app-hairline)",
+                    borderRadius: 8,
+                    fontSize: 13,
+                  }}
+                />
+                <Bar dataKey="revenue" fill="var(--mantine-color-accent-6)" radius={[3, 3, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+      </Stack>
+    </Card>
+  );
+}
+
+function previousMonth(month: string): string {
+  const [year, number] = month.split("-").map(Number);
+  return number === 1 ? `${year - 1}-12` : `${year}-${String(number - 1).padStart(2, "0")}`;
+}
+
+function daysInMonth(month: string): number {
+  const [year, number] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, number, 0)).getUTCDate();
+}
+
+function Change({ now, before }: { now: number | null; before: number | null }) {
+  if (now === null || !before) return <Text c="dimmed">-</Text>;
+  const pct = (now / before - 1) * 100;
+  return (
+    <Text span size="sm" fw={500} className="num" c={pct < 0 ? "red.7" : "green.7"}>
+      {pct > 0 ? "+" : ""}
+      {pct.toFixed(1)}%
+    </Text>
+  );
+}
+
+function MonthVsLast({ branchId }: { branchId: string }) {
+  const thisMonth = today().slice(0, 7);
+  const lastMonth = previousMonth(thisMonth);
+  const report = useSalesReport(branchId, "month", lastMonth, thisMonth);
+  const now = report.data?.results.find((r) => r.period === thisMonth);
+  const before = report.data?.results.find((r) => r.period === lastMonth);
+  const closedDays = Number(today().slice(8)) - 1; // months hold closed days only: up to yesterday
+  const perDay = (row: SalesPeriod | undefined, days: number) => (row && days ? cents(row.revenue) / days : null);
+  const nowPerDay = perDay(now, closedDays);
+  const beforePerDay = perDay(before, daysInMonth(lastMonth));
+  const money = (value: string | undefined) => (value === undefined ? "-" : formatMoney(value));
+  const perDayMoney = (value: number | null) => (value === null ? "-" : formatMoney(fromCents(Math.round(value))));
+  const rows: { label: string; now: ReactNode; before: ReactNode; change: ReactNode }[] = [
+    { label: "Revenue", now: money(now?.revenue), before: money(before?.revenue), change: null },
+    {
+      label: "Revenue per day",
+      now: perDayMoney(nowPerDay),
+      before: perDayMoney(beforePerDay),
+      change: <Change now={nowPerDay} before={beforePerDay} />,
+    },
+    { label: "Orders", now: now?.orders ?? "-", before: before?.orders ?? "-", change: null },
+    {
+      label: "Average basket",
+      now: money(now?.avg_basket),
+      before: money(before?.avg_basket),
+      change: <Change now={now ? cents(now.avg_basket) : null} before={before ? cents(before.avg_basket) : null} />,
+    },
+  ];
+  const plural = closedDays === 1 ? "" : "s";
+
+  return (
+    <Card h="100%">
+      <Stack gap="md">
+        <div>
+          <Title order={3}>This month vs last</Title>
+          <Text size="sm" c="dimmed">
+            {closedDays
+              ? `This month runs to yesterday (${closedDays} day${plural}), so compare per day.`
+              : "This month starts counting after today's day close."}
+          </Text>
+        </div>
+        {report.error && <ErrorState error={report.error} onRetry={() => report.refetch()} />}
+        <Table>
+          <Table.Thead className="table-head">
+            <Table.Tr>
+              <Table.Th />
+              <Table.Th ta="right">This month</Table.Th>
+              <Table.Th ta="right">Last month</Table.Th>
+              <Table.Th ta="right">Change</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {rows.map((r) => (
+              <Table.Tr key={r.label}>
+                <Table.Td>
+                  <Text size="sm">{r.label}</Text>
+                </Table.Td>
+                <Table.Td ta="right" className="num" fw={600}>
+                  {report.isLoading ? loading : r.now}
+                </Table.Td>
+                <Table.Td ta="right" className="num">
+                  {report.isLoading ? loading : r.before}
+                </Table.Td>
+                <Table.Td ta="right">{r.change}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Stack>
+    </Card>
   );
 }
 
