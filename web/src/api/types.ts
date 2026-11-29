@@ -67,3 +67,55 @@ export interface SalesPeriod {
   avg_basket: string;
   status: string;
 }
+
+export type ForecastMethod = "HOLT_WINTERS" | "WEEKDAY_AVG" | "FALLBACK";
+
+export interface Forecast {
+  branch_id: string;
+  sku: string;
+  run: {
+    run_id: string;
+    method: ForecastMethod;
+    data_cutoff: string;
+    wape: string | null;
+    baseline_wape: string | null;
+  };
+  actuals: { date: string; units: number }[];
+  forecast: { target_date: string; units_low: string; units_mid: string; units_high: string }[];
+}
+
+export interface Recommendation {
+  recommendation_id: string;
+  run_id: string | null;
+  branch_id: string;
+  sku: string;
+  name: string;
+  type: "REORDER" | "TRANSFER";
+  suggested_qty: number;
+  supplier_id: string | null;
+  source_branch_id: string | null;
+  reason: string;
+  status: "PENDING" | "APPROVED" | "EDITED" | "REJECTED" | "EXPIRED";
+  fallback: boolean;
+}
+
+export type LlmStatus = "OK" | "FALLBACK";
+
+export interface Explanation {
+  recommendation_id: string;
+  text: string;
+  status: LlmStatus;
+  model: string;
+  created_at: string;
+}
+
+export interface Briefing {
+  briefing_id: string;
+  branch_id: string;
+  briefing_date: string;
+  status: LlmStatus;
+  model: string;
+  prompt_version: string;
+  output: { headline: string; highlights: string[]; risks: string[]; actions: string[] };
+  created_at: string;
+}

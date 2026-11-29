@@ -1,5 +1,5 @@
 import { Anchor, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Text, Title } from "@mantine/core";
-import { IconBuildingStore, IconTrendingUp } from "@tabler/icons-react";
+import { IconBuildingStore } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -8,6 +8,8 @@ import { api } from "../../api/client";
 import type { Page, SalesPeriod, StockRow } from "../../api/types";
 import { useBranch } from "../../auth/BranchContext";
 import { EmptyState, ErrorState, formatMoney, PageHeader, StatTile } from "../../ui";
+import { BriefingCard } from "../insights/BriefingCard";
+import { usePendingRecommendations } from "./ReorderPage";
 
 const loading = <Skeleton height={36} width={96} radius="sm" />;
 
@@ -33,15 +35,14 @@ export function BranchDashboard() {
       <PageHeader title="Branch dashboard" description={`Showing ${branchId}.`} />
       <TodaySoFar branchId={branchId} />
       <Grid gutter="lg">
-        <Grid.Col span={{ base: 12, md: 5 }}>
-          <StockAlerts branchId={branchId} />
-        </Grid.Col>
         <Grid.Col span={{ base: 12, md: 7 }}>
-          <Card h="100%">
-            <EmptyState icon={IconTrendingUp} title="Forecasts and reorder suggestions">
-              Expected demand per product and suggested orders to approve. Arrives in Phase 4.
-            </EmptyState>
-          </Card>
+          <BriefingCard branchId={branchId} />
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, md: 5 }}>
+          <Stack gap="lg" h="100%">
+            <StockAlerts branchId={branchId} />
+            <Reorders branchId={branchId} />
+          </Stack>
         </Grid.Col>
       </Grid>
     </Stack>
@@ -125,6 +126,43 @@ function StockAlerts({ branchId }: { branchId: string }) {
             </Anchor>
           ))}
         </SimpleGrid>
+      </Stack>
+    </Card>
+  );
+}
+
+function Reorders({ branchId }: { branchId: string }) {
+  const recs = usePendingRecommendations(branchId);
+  const top = recs.data?.slice(0, 3) ?? [];
+
+  return (
+    <Card>
+      <Stack gap="md">
+        <Group justify="space-between">
+          <Title order={3}>Reorder suggestions</Title>
+          <Anchor component={Link} to="/branch/reorders" size="sm">
+            Review all
+          </Anchor>
+        </Group>
+        {recs.error && <ErrorState error={recs.error} onRetry={() => recs.refetch()} />}
+        <div>
+          <Text component="div" className="stat-value">
+            {recs.data?.length ?? (recs.isLoading ? loading : "-")}
+          </Text>
+          <Text size="sm" c="dimmed" mt={4}>
+            waiting for approval
+          </Text>
+        </div>
+        {top.map((r) => (
+          <Group key={r.recommendation_id} justify="space-between" wrap="nowrap">
+            <Text size="sm" truncate>
+              {r.name || r.sku}
+            </Text>
+            <Text size="sm" fw={600} className="num">
+              {r.suggested_qty}
+            </Text>
+          </Group>
+        ))}
       </Stack>
     </Card>
   );

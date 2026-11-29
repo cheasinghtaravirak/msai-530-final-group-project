@@ -5,6 +5,8 @@ import { useAuth } from "./auth/AuthContext";
 import { RequireRole } from "./auth/RequireRole";
 import { homePath } from "./auth/roles";
 import { BranchDashboard } from "./features/branch/BranchDashboard";
+import { ForecastPage } from "./features/branch/ForecastPage";
+import { ReorderPage } from "./features/branch/ReorderPage";
 import { StockPage } from "./features/branch/StockPage";
 import { BranchesPage } from "./features/hq/BranchesPage";
 import { HqDashboard } from "./features/hq/HqDashboard";
@@ -78,6 +80,22 @@ export function App() {
           element={
             <RequireRole roles={["BRANCH_MANAGER"]}>
               <StockPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="branch/reorders"
+          element={
+            <RequireRole roles={["BRANCH_MANAGER"]}>
+              <ReorderPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="branch/forecast"
+          element={
+            <RequireRole roles={["BRANCH_MANAGER"]}>
+              <ForecastPage />
             </RequireRole>
           }
         />
