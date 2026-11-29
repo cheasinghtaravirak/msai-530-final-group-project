@@ -75,8 +75,9 @@ def run() -> bool:
             text=True,
         )
         summary = (result.stdout.strip().splitlines() or ["no output"])[-1]
-        print(f"{'ok  ' if result.returncode == 0 else 'FAIL'} {service}: {summary}")
-        ok &= result.returncode == 0
+        passed = result.returncode == 0 and f"{len(ids)} passed" in summary  # a skip or xfail is not a pass
+        print(f"{'ok  ' if passed else 'FAIL'} {service}: {summary}")
+        ok &= passed
     return ok
 
 
