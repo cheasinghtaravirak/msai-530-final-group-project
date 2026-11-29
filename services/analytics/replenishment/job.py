@@ -137,6 +137,18 @@ def run_replenishment(today: date | None = None) -> str:
                     f"on order {on_order}, pack {term.pack_size}"
                     + (" (28-day average: no recent forecast)" if run is None else "")
                 ),
+                inputs={
+                    "days_covered": days,
+                    "lead_time_days": term.lead_time_days,
+                    "demand_units": round(s.demand, 1),
+                    "safety_units": round(s.safety, 1),
+                    "on_hand": on_hand,
+                    "on_order": on_order,
+                    "pack_size": term.pack_size,
+                    "min_order_qty": term.min_order_qty,
+                    "suggested_qty": s.qty,
+                    "fallback": run is None,
+                },
             )
         )
 
