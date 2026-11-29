@@ -20,10 +20,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke import wait_for  # noqa: E402
+from smoke import password_for, wait_for  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "seed"))
-from seed_reference import PASSWORD, Api  # noqa: E402
+from seed_reference import Api  # noqa: E402
 
 BRANCH, OTHER_BRANCH = "BR-01", "BR-02"
 
@@ -42,7 +42,7 @@ def refused(api, path: str) -> bool:
 
 def sign_in(base_url: str, email: str):
     api = Api(base_url)
-    session = api("POST", "/admin/auth/login", {"email": email, "password": PASSWORD})
+    session = api("POST", "/admin/auth/login", {"email": email, "password": password_for(email)})
     api.token = session["access_token"]
     return api, session["user"]["roles"]
 

@@ -36,6 +36,8 @@ curl http://localhost:8080/api/analytics/health
 python scripts/smoke.py                              # sell, watch stock and sales update, refund (~30 s)
 ```
 
+**Deploying.** To run it on Railway instead of your laptop, see [docs/deploy-railway.md](docs/deploy-railway.md).
+
 ## Demo accounts
 
 Every password is `demo1234`.
