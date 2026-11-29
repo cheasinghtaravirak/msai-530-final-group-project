@@ -123,11 +123,11 @@ One row per branch for the month (design doc §9.1).
 }
 ```
 
-`growth_vs_last_year` is a decimal string such as `"0.082"` (8.2%), or `null` when there is no data for the same month last year. The seeded history has only 6 months, so it is `null` in the demo. `stockout_days` counts branch, SKU and day rows with a stockout.
+`growth_vs_last_year` is a decimal string such as `"0.082"` (8.2%), or `null` when there is no data for the same month last year. The seeded history has only 6 months, so it is `null` in the demo. `stockout_days` counts branch, SKU and day rows with a stockout. HQ only. `month` defaults to the current month, which is `PROVISIONAL` and runs up to yesterday (the last `day_close`). The response also carries the `month` it covers. Rows come biggest revenue first; a branch with no sales that month has no row.
 
 ### `GET /reports/top-skus?branch_id=&from=&to=&limit=10`
 
-The best sellers by revenue in the date range. Omit `branch_id` for the company (HQ only).
+The best sellers by revenue in the date range. Omit `branch_id` for the company (HQ only). `from` and `to` default to the 30 days ending yesterday. It reads closed days (`agg_sales_daily`), so today is not counted. `limit` is 1–50. `name` and `category_name` are empty for a SKU Analytics hasn't seen in `product.upserted`.
 
 ```json
 {"results": [{"sku": "COKE-330", "name": "Coca-Cola 330 ml", "category_name": "Beverages", "units": 820, "revenue": "574.00"}], "count": 10}
