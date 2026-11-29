@@ -34,7 +34,7 @@ On a clean laptop, `docker compose up` followed by `docker compose run --rm seed
 5. A forecast vs actual chart, with the forecast's WAPE next to a naive baseline.
 6. A reorder suggestion with an LLM "Why?" explanation, approved, then turned into a purchase order, then received, after which stock goes up.
 7. The LLM morning briefing on the branch and HQ dashboards.
-8. Failure demos: stop Inventory, sell, restart it, and stock catches up (lag visible in `kafka-ui`). Stop Ollama and the briefing falls back to a template.
+8. Failure demos: stop Inventory, sell, restart it, and stock catches up (lag visible in `kafka-ui`). Without the LLM (no Claude token) the briefing falls back to a template.
 9. The Order service's DB user is refused access to `inventory_db`.
 
 Anything not on this list is a bonus.
@@ -50,7 +50,7 @@ Fill in names on day 1.
 | **M1: Front end** | | `web/`: all screens, auth handling, charts | Demo script, slides on the user flows |
 | **M2: Platform** | | `infra/`, `libs/retail_common`, Docker Compose, gateway, **Admin**, **Catalog**, reference seed | Integration, the clean-machine run, README. Takes over some HQ screens from M1 in Phase 4. |
 | **M3: Transactions** | | **Order**, **Inventory** | Failure demos, the DB isolation demo |
-| **M4: Analytics and AI** | | **Analytics** (consumer, star schema, J1–J7, scheduler, forecast, reorder logic, Ollama client), history generator and bulk loader | Slides on Tasks 4 and 5 |
+| **M4: Analytics and AI** | | **Analytics** (consumer, star schema, J1–J7, scheduler, forecast, reorder logic, LLM client), history generator and bulk loader | Slides on Tasks 4 and 5 |
 
 **Everyone** presents. Suggested split: M2 covers Tasks 1–2, M3 covers Task 3, M4 covers Tasks 4–5, and M1 drives the demo.
 
@@ -90,7 +90,7 @@ Fill in names on day 1.
 | 5173 | Vite dev server (front-end development) |
 | 5432 | PostgreSQL (dev debugging) |
 | 9094 | Kafka, for scripts run on the host (`localhost:9094`) |
-| 11434 | Ollama on the host |
+| 11434 | Ollama on the host (only with `LLM_PROVIDER=ollama`) |
 
 ---
 
@@ -292,7 +292,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 
 ### M2
 - [x] `X-Request-ID` → `correlation_id` end to end; structured logging in all services
-- [ ] Help M3 with the Inventory endpoints if needed (not needed: built in the M3 lane)
+- [x] Help M3 with the Inventory endpoints if needed (not needed: built in the M3 lane)
 - [x] `scripts/smoke.py` first version (§13)
 
 ### Exit check
@@ -314,11 +314,11 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 - [x] `GET /forecasts?branch_id=&sku=` (forecast + actuals for the chart)
 - [x] J5 replenishment: formula from §9.3 with a human-readable `reason`; expire old suggestions
 - [x] `GET /recommendations`, `POST /recommendations/{id}/decision` → `decision` + `replenishment.approved` (E8) in one transaction
-- [ ] Scheduler: `run_scheduler` with J1 00:15, `run_nightly()` 00:30 (J2 → J3 → J5 → J7), J6 on the 4th; `job_run` logging
+- [x] Scheduler: `run_scheduler` with J1 00:15, `run_nightly()` 00:30 (J2 → J3 → J5 → J7), J6 on the 4th; `job_run` logging
 - [x] `POST /jobs/{job}/run`, `GET /jobs/runs`
 - [x] J1 reconcile with S7 and the timestamp re-read
 - [x] **Nov 30, LLM:**
-  - [x] `insights/llm.py`: `LLMProvider` interface with `OllamaProvider` (httpx, `/api/chat`, `format` = JSON schema, 60 s timeout) and `FakeProvider`
+  - [x] `insights/llm.py`: `LLMProvider` interface with `OllamaProvider` (httpx, `/api/chat`, `format` = JSON schema, 60 s timeout) and `FakeProvider`; `ClaudeProvider` (Claude Agent SDK on a Claude plan, no tools, JSON schema output) is the default since PR #15
   - [x] Prompts `briefing-v1` and `explain-v1`; input builders; schema + number validation; template fallback
   - [x] J7: briefings per branch and for the company, plus up to 20 explanations per branch
   - [x] `GET /briefings`, `POST /recommendations/{id}/explain`
@@ -337,13 +337,13 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 
 ### M2
 - [x] HQ jobs page ("Run now" buttons + run history) and the HQ users screen, taken from M1
-- [ ] `seed` container: reference seed + history load + `POST /jobs/nightly/run` in one command
+- [x] `seed` container: reference seed + history load + `POST /jobs/nightly/run` in one command (`docker compose run --rm seed`, PR #14)
 - [x] README: setup, demo accounts, how to run each failure demo
 
 ### Exit check (Monday evening)
 - [ ] From a **fresh** `docker compose down -v && docker compose up` + seed, the definition-of-done items 1–7 all work
-- [ ] The nightly pipeline run from the jobs page completes, and `job_run` shows each step
-- [ ] Briefing is shown with `gemma4:12b`; with `LLM_PROVIDER=fake` it is shown too
+- [x] The nightly pipeline run from the jobs page completes, and `job_run` shows each step (the seed starts it through the same `POST /jobs/nightly/run`)
+- [x] Briefing is shown with `claude-opus-5-5`; with `LLM_PROVIDER=fake` it is shown too
 
 ---
 
@@ -351,18 +351,18 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 
 **No new features.** Fix bugs and rehearse the failure scenarios.
 
-- [ ] **Failure drills.** Script each one in `scripts/demo/` and time it:
-  - [ ] Stop `inventory` + `inventory-worker` → sell 2 orders → start them → stock catches up; consumer lag in `kafka-ui` goes back to 0
-  - [ ] Stop Ollama → run `briefing` → the card shows "Automatic summary"
-  - [ ] Stop `analytics-worker` → sell → start it → "today so far" catches up
-  - [ ] Publish a malformed event → it lands in `<topic>.dlq`, and the consumer keeps going
-  - [ ] Connect as `order_svc` to `inventory_db` → refused
+- [x] **Failure drills.** Script each one in `scripts/demo/` and time it (`python3 scripts/demo/drill.py <drill>`; times from Nov 29 on the dev laptop):
+  - [x] Stop `inventory` + `inventory-worker` → sell 2 orders → start them → stock catches up; consumer lag in `kafka-ui` goes back to 0 (`inventory`, 9 s; stops only the worker, so the Stock page keeps answering)
+  - [x] Blank `CLAUDE_CODE_OAUTH_TOKEN` → run `briefing` → the card shows "Automatic summary" (`llm`, 44 s)
+  - [x] Stop `analytics-worker` → sell → start it → "today so far" catches up (`analytics`, 10 s)
+  - [x] Publish a malformed event → it lands in `<topic>.dlq`, and the consumer keeps going (`dlq`, 6 s)
+  - [x] Connect as `order_svc` to `inventory_db` → refused (`db`, 1 s)
   - [x] Delete one fact row → run J1 → it is restored from Kafka
 - [ ] **Clean-machine run** on a second teammate's laptop, following only the README
 - [ ] Smoke test green on `main`
 - [ ] Unit tests from §13 in place
 - [ ] Bug bash: every member walks through the demo script as a different role and logs issues
-- [ ] Timing: measure J7 on the demo laptop; note how early to run it before presenting
+- [ ] Timing: measure J7 on the demo laptop; note how early to run it before presenting. Measured on Nov 29 with Claude: 6 briefings and 35 explanations in 334 s, about 7 s per explanation; a fresh seed asks for about 100 explanations, so allow 15 minutes
 - [ ] Freeze `main` on Wednesday evening. After that, only demo-blocking fixes.
 
 ---
@@ -383,7 +383,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 - [ ] Export the Mermaid diagrams from the design doc to PNG/SVG for the slides and `docs/diagrams/`
 - [ ] Two timed rehearsals of the full 15 minutes
 - [ ] **Record a backup video of the full demo** in case something fails live
-- [ ] On the day: arrive early, run `docker compose up` + seed + `POST /jobs/nightly/run` at least 30 minutes before, check `ollama list`, close other heavy apps
+- [ ] On the day: arrive early, run `docker compose up` + seed + `POST /jobs/nightly/run` at least 30 minutes before, check that `.env` has `CLAUDE_CODE_OAUTH_TOKEN` and `LLM_PROVIDER=claude` (the briefing card says "Written by claude-opus-5-5"), close other heavy apps
 
 ---
 
@@ -413,7 +413,7 @@ About 15 minutes in total. Practise with a timer.
 | 4:00–5:30 | M1 | **HQ:** log in, company dashboard with the AI briefing, branch comparison |
 | 5:30–7:30 | M1 | **Cashier:** sell at the POS. Switch to `kafka-ui` to show `order.completed` and `stock.adjusted`. **Manager:** stock dropped, "today so far" updated |
 | 7:30–10:00 | M4 | **Manager:** forecast vs actual + WAPE, reorder suggestions, click "Why?", approve. **Inventory:** the PO appears; receive goods; stock rises |
-| 10:00–12:30 | M3 | **Failure:** stop Inventory, sell, show the lag in `kafka-ui`, restart, stock catches up. Stop Ollama, re-run the briefing, show the fallback. Show `order_svc` refused on `inventory_db` |
+| 10:00–12:30 | M3 | **Failure:** stop Inventory, sell, show the lag in `kafka-ui`, restart, stock catches up. Blank the Claude token, re-run the briefing, show the fallback. Show `order_svc` refused on `inventory_db` |
 | 12:30–15:00 | All | Trade-offs, what's next, questions |
 
 ---
@@ -426,7 +426,7 @@ About 15 minutes in total. Practise with a timer.
 | Integration problems found late | High if we merge rarely | Contracts frozen on day 1; merge daily; smoke test from Phase 3 |
 | Kafka learning curve | Medium | M2 builds and tests `retail_common` first; everyone else only calls `publish_event()` and registers handlers |
 | Forecast looks bad on synthetic data | Medium | Generate history with a clear weekday pattern; always show it next to the naive baseline |
-| Ollama slow or unavailable on demo day | Medium | Generate everything ahead of time; template fallback; demo laptop checked on Dec 3 |
+| LLM slow or unavailable on demo day (Claude plan limits, network) | Medium | Generate everything ahead of time; template fallback; demo laptop checked on Dec 3 |
 | Schedule slips | High | Cut from the deferred list first, then from "build next"; never cut the failure demo or reconciliation, because they answer the defend-your-design questions |
 | Live demo fails | Low to medium | Recorded backup video; seeded data restored with one command |
 | A member is unavailable for days | Medium | Every area has a named backup: M2 ↔ M3, M1 ↔ M2, M4 ↔ M3 |

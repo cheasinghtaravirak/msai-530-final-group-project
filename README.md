@@ -60,6 +60,18 @@ The nightly jobs run at 00:30 Phnom Penh time. To refresh them now, log in as HQ
 
 ## Failure demos
 
+Each one is also scripted and timed. With the stack up, from the repo root (set `GATEWAY_PORT` if the gateway isn't on 8080):
+
+```bash
+python3 scripts/demo/drill.py inventory   # about 10 s
+python3 scripts/demo/drill.py analytics   # about 10 s
+python3 scripts/demo/drill.py llm         # about 45 s; afterwards run `briefing` again for Claude's text
+python3 scripts/demo/drill.py dlq         # about 5 s
+python3 scripts/demo/drill.py db          # about 1 s
+```
+
+The sales drills make real sales at BR-01 (`--branch` to change it). Each drill puts the stack back the way it found it and prints `PASS` or the step that failed.
+
 **Inventory down, stock catches up.**
 
 ```bash
@@ -83,6 +95,8 @@ docker compose stop analytics-worker
 The run's message shows the branch behind Order (for example `BR-01 0 orders $0.00 vs Order 1 orders $3.08`), the events it re-read from Kafka, and `Now every branch matches Order`. Start the consumer again (`docker compose start analytics-worker`): it skips the sale as a duplicate. Deleting a row from `fact_sales_line` and running `reconcile` brings it back the same way. Run `day_close` afterwards to update the reports.
 
 **LLM down, the briefing falls back.** Blank `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, run `docker compose up -d`, then HQ → Scheduled jobs → Run now `briefing`. Each briefing and explanation is tried twice, then the code template is stored, and the card says "Automatic summary" instead of "Written by claude-opus-5-5". Put the token back, run `docker compose up -d` and `briefing` again to get LLM text back. The same fallback happens when the model's reply has the wrong shape or quotes a number that isn't in the input.
+
+**A malformed event goes to the DLQ.** `drill.py dlq` publishes a message to `order.completed` that is not a valid event. Analytics and Inventory each send it to `order.completed.dlq`, with the error and the consumer group in the headers (Kafka UI → Topics → `order.completed.dlq` → Messages), and carry on: their lag goes back to 0.
 
 **Each service is locked to its own database.**
 
