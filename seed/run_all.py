@@ -58,7 +58,13 @@ def main() -> None:
     wait_for("Analytics to receive the products and supplier terms", analytics_has_reference_data)
     load_history.main()
     load_history.run_job(login(), "nightly")
-    print("Done. Open the web app and log in as hq@demo.local or manager.br01@demo.local (password demo1234).")
+    demo = "demo1234" if seed_reference.PASSWORD == "demo1234" else "DEMO_PASSWORD"
+    hq = (
+        "BOOTSTRAP_ADMIN_PASSWORD"
+        if os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "demo1234") != "demo1234"
+        else "demo1234"
+    )
+    print(f"Done. Open the web app and log in as hq@demo.local (password {hq}) or manager.br01@demo.local ({demo}).")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 The whole system runs on Railway as one project with one Railway service per Compose service (16 services and the seed job). Only the gateway gets a public domain; everything else talks over Railway's private network as `<service>.railway.internal`. Locally nothing changes: `docker compose up` works as before.
 
-This setup has not been deployed yet. It is derived from `docker-compose.yml` by a script and checked locally (the gateway renders with Railway's host names and an IPv6 DNS server). Expect to fix a detail or two on the first deploy.
+Deployed this way on Nov 29 (Trial plan): every service online, the seed loaded the same data as locally, and the public URL served the web app and all five APIs.
 
 ## What is different from Compose
 
@@ -22,7 +22,7 @@ This setup has not been deployed yet. It is derived from `docker-compose.yml` by
    ```bash
    docker compose build admin
    docker run --rm -v "$PWD:/src" -w /src retail/admin python scripts/gen_env.py --deploy .env.railway
-   echo "ANTHROPIC_API_KEY=sk-ant-..." >> .env.railway   # without it, briefings fall back to the template
+   echo "ANTHROPIC_API_KEY=sk-ant-..." >> .env.railway   # optional here; it can also be added in Railway later
    ```
 
    `gen_env.py` needs the `cryptography` package; the service image has it. With it installed locally, run `python3 scripts/gen_env.py --deploy .env.railway` instead.
@@ -30,26 +30,30 @@ This setup has not been deployed yet. It is derived from `docker-compose.yml` by
 2. **Generate the settings** for every service:
 
    ```bash
-   python3 scripts/railway_setup.py .env.railway    # writes .railway/setup.md (git ignores it; it holds secrets)
+   python3 scripts/railway_setup.py .env.railway    # writes .railway/shared.env and .railway/setup.md
    ```
 
-   Each section names a service and gives its source, start command, volume, healthcheck, restart policy and a block of variables to paste into Railway's Raw Editor. Rerun it after changing `docker-compose.yml`.
+   `shared.env` holds every secret; git ignores `.railway/`. `setup.md` holds none: each section names a service and gives its source, start command, volume, healthcheck, restart policy and a block of variables for Railway's Raw Editor, where secrets are references such as `${{shared.SERVICE_TOKEN}}`. Rerun it after changing `docker-compose.yml`.
 
-3. **Create the Railway project** and connect this GitHub repository. Then create the services **in the order of `setup.md`, named exactly as its headings**: the private host names come from the service names.
+3. **Create the Railway project**, then paste `.railway/shared.env` into **Project Settings → Shared Variables → production → `{ }`** (the raw editor) and deploy that change. Add `ANTHROPIC_API_KEY` there too. Not into a service's variables, and not the "Suggested Variables" Railway offers: those are placeholders from `.env.example`.
+
+4. **Create the services in the order of `setup.md`**, each from the repository (Add → GitHub Repository) or the image. **Rename each one to its heading before its first deploy**: the private host name (`<name>.railway.internal`) is taken from the name at the first deploy.
    - Source "this GitHub repo" with root directory `/` builds `services/Dockerfile`, chosen by `RAILWAY_DOCKERFILE_PATH`; the `SERVICE` variable picks the service (it is the Dockerfile's `ARG SERVICE`).
    - `postgres`, `gateway` and `web` build from their own folders: set the root directory as `setup.md` says.
    - `kafka` uses the Docker image `apache/kafka:4.1.0`.
    - Add the volumes for `postgres` and `kafka`. `postgres` keeps its data in a `pgdata` subfolder (`PGDATA`), and `kafka` runs as root (`RAILWAY_RUN_UID=0`) because Railway volumes are root-owned.
-   - `kafka-init` and `seed` are one-off jobs. They retry on failure and exit when done.
+   - The Django services get `PORT=8000`: Railway health-checks the port in `PORT`, and without it the deploy waits on its health check forever. The gateway gets `PORT=80`.
+   - `kafka-init` and `seed` are one-off jobs. They retry on failure and exit when done. Deploy `kafka-init` before the workers so the topics exist.
+   - Changes are staged: press Deploy (top left) to apply them. Deploying a few services at a time makes a failure easy to find.
 
-4. **Generate a domain for `gateway`** (Settings → Networking). Railway detects port 80.
+5. **Generate a domain for `gateway`** (Settings → Networking). Railway detects port 80.
 
-5. **Seed** once everything is running: deploy the `seed` service. It waits for the gateway and Kafka, loads about 6 months of history, then runs the nightly jobs, including about 100 Claude explanations (allow 15 minutes).
+6. **Seed** once everything is running: deploy the `seed` service. It waits for the gateway and Kafka, loads about 6 months of history, then runs the nightly jobs, including about 100 Claude explanations (allow 15 minutes; about 8 minutes without an API key, when every explanation falls back to the template). Once the key is added, HQ → Scheduled jobs → Run now `briefing` replaces the template text.
 
-6. **Check it** from your machine, with the passwords from `.env.railway`:
+7. **Check it** from your machine, with the passwords from `.env.railway`:
 
    ```bash
-   export BOOTSTRAP_ADMIN_PASSWORD=... DEMO_PASSWORD=...
+   set -a; . .railway/shared.env; set +a      # the passwords, without typing them
    python3 scripts/smoke.py --base-url https://<your-domain>/api
    python3 scripts/dod_check.py --base-url https://<your-domain>/api    # changes data; run it once, after the seed
    ```
