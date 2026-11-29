@@ -336,7 +336,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 - [x] Purchase orders list and receive-goods form
 
 ### M2
-- [ ] HQ jobs page ("Run now" buttons + run history) and the HQ users screen, taken from M1
+- [x] HQ jobs page ("Run now" buttons + run history) and the HQ users screen, taken from M1
 - [ ] `seed` container: reference seed + history load + `POST /jobs/nightly/run` in one command
 - [x] README: setup, demo accounts, how to run each failure demo
 

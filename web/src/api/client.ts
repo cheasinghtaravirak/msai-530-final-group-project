@@ -63,11 +63,24 @@ export async function apiResponse<T>(
     throw new ApiError(
       response.status,
       err?.code ?? `HTTP_${response.status}`,
-      err?.message ?? (response.status >= 500 ? "Service unavailable" : response.statusText),
+      (err?.code === "VALIDATION_ERROR" && fieldMessage(err.details)) ||
+        (err?.message ?? (response.status >= 500 ? "Service unavailable" : response.statusText)),
       err?.details,
     );
   }
   return { status: response.status, body: body as T };
+}
+
+/** "Invalid input" tells the user nothing; the first field error does, e.g. "Email: A user with this email already exists". */
+function fieldMessage(details: unknown): string | null {
+  if (!details || typeof details !== "object") return null;
+  for (const [field, errors] of Object.entries(details)) {
+    if (!Array.isArray(errors) || typeof errors[0] !== "string") continue;
+    if (field === "non_field_errors") return errors[0];
+    const label = field.replace(/_/g, " ");
+    return `${label[0].toUpperCase()}${label.slice(1)}: ${errors[0]}`;
+  }
+  return null;
 }
 
 function safeJson(text: string): unknown {

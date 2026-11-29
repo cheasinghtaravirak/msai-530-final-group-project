@@ -35,6 +35,7 @@ import {
   IconSun,
   IconSunMoon,
   IconTruckDelivery,
+  IconUsers,
   type Icon,
 } from "@tabler/icons-react";
 import { NavLink as RouterLink, Outlet, useLocation } from "react-router-dom";
@@ -56,6 +57,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
     items: [
       { label: "Company dashboard", to: "/hq", icon: IconLayoutDashboard, roles: ["HQ_ADMIN"] },
       { label: "Branches", to: "/hq/branches", icon: IconMapPins, roles: ["HQ_ADMIN"] },
+      { label: "Users", to: "/hq/users", icon: IconUsers, roles: ["HQ_ADMIN"] },
       { label: "Products", to: "/hq/products", icon: IconPackage, roles: ["HQ_ADMIN"] },
       { label: "Scheduled jobs", to: "/hq/jobs", icon: IconClockPlay, roles: ["HQ_ADMIN"] },
     ],
