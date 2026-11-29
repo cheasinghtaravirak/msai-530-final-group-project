@@ -22,6 +22,7 @@ import {
   IconChartBar,
   IconChartLine,
   IconCheck,
+  IconClipboardList,
   IconClockPlay,
   IconDeviceDesktop,
   IconLayoutDashboard,
@@ -67,6 +68,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
       { label: "Sales history", to: "/branch/sales", icon: IconReceiptRefund, roles: ["BRANCH_MANAGER"] },
       { label: "Reorder suggestions", to: "/branch/reorders", icon: IconTruckDelivery, roles: ["BRANCH_MANAGER"] },
       { label: "Forecast", to: "/branch/forecast", icon: IconChartLine, roles: ["BRANCH_MANAGER"] },
+      { label: "Purchase orders", to: "/branch/purchase-orders", icon: IconClipboardList, roles: ["BRANCH_MANAGER"] },
     ],
   },
   {

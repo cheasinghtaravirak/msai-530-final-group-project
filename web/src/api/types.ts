@@ -139,3 +139,13 @@ export interface TopSku {
   units: number;
   revenue: string;
 }
+
+export interface PurchaseOrder {
+  po_id: string;
+  branch_id: string;
+  supplier_id: string;
+  recommendation_id: string | null;
+  status: "OPEN" | "PARTIAL" | "RECEIVED" | "CANCELLED";
+  created_at: string;
+  lines: { sku: string; name: string; qty_ordered: number; qty_received: number }[];
+}
