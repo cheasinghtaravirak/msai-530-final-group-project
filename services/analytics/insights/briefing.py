@@ -257,12 +257,13 @@ EXPLAIN = Prompt(
 
 def explain(rec: Recommendation) -> AiExplanation:
     """The stored explanation, generating it first if missing."""
-    existing = AiExplanation.objects.filter(recommendation=rec).first()
-    if existing:
-        return existing
+    return AiExplanation.objects.filter(recommendation=rec).first() or write_explanation(rec)
+
+
+def write_explanation(rec: Recommendation) -> AiExplanation:
     data = explanation_input(rec)
     result = generate(EXPLAIN, data)
-    explanation, _ = AiExplanation.objects.get_or_create(
+    explanation, _ = AiExplanation.objects.update_or_create(
         recommendation=rec,
         defaults={
             "model": result.model,
@@ -300,13 +301,14 @@ def run_briefing(today: date | None = None) -> str:
         )
         statuses[result.status] = statuses.get(result.status, 0) + 1
 
+    # A template explanation is retried here, not on "Why?", so a click never waits on a failing LLM.
     explained: dict[str, int] = {}
     for branch_id in branches:
         todo = Recommendation.objects.filter(
-            Q(branch_id=branch_id, status="PENDING") & Q(explanation__isnull=True)
+            Q(branch_id=branch_id, status="PENDING") & (Q(explanation__isnull=True) | Q(explanation__status="FALLBACK"))
         ).order_by("-suggested_qty")[:EXPLAIN_PER_BRANCH]
         for rec in todo:
-            status = explain(rec).status
+            status = write_explanation(rec).status
             explained[status] = explained.get(status, 0) + 1
 
     def summary(counts):

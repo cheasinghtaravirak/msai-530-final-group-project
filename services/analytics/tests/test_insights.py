@@ -6,7 +6,7 @@ import httpx
 import pytest
 from forecasting.models import DemandForecast, ForecastRun
 from insights import llm
-from insights.briefing import BRIEFING, EXPLAIN, run_briefing
+from insights.briefing import BRIEFING, EXPLAIN, explain, run_briefing
 from insights.models import AiBriefing, AiExplanation
 from replenishment.models import Recommendation, SupplierTerms
 from reporting.models import AggSalesDaily, DimBranch, DimProduct, FactSalesLine, StockCurrent
@@ -204,6 +204,23 @@ def test_j7_with_the_fake_provider_stores_checked_briefings_and_explanations(set
 
     run_briefing(TODAY)  # a rerun replaces the day's briefing
     assert AiBriefing.objects.filter(branch_id=BRANCH, briefing_date=TODAY).count() == 1
+
+
+@pytest.mark.django_db
+def test_j7_replaces_a_template_explanation_once_the_llm_answers(settings):
+    settings.LLM_PROVIDER = "fake"
+    rec = seed_branch()
+    AiExplanation.objects.create(
+        recommendation=rec, model="TEMPLATE", prompt_version="explain-v1", input_json={}, text="old", status="FALLBACK"
+    )
+
+    assert explain(rec).text == "old"  # "Why?" serves what is stored, without calling the LLM
+
+    run_briefing(TODAY)
+
+    explanation = AiExplanation.objects.get(recommendation=rec)
+    assert (explanation.status, explanation.model) == ("OK", "fake")
+    assert "100.0 units over the next 4 days" in explanation.text
 
 
 def client_for(role, branch_id=BRANCH):
