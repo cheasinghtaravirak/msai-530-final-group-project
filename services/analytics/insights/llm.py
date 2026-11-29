@@ -138,10 +138,10 @@ def numbers_in(text: str) -> set[Decimal]:
 
 
 def allowed_numbers(data: dict) -> set[Decimal]:
-    """Every number in the input, also rounded to 0, 1 and 2 decimals, so "1,240.50" may be written "1,241"."""
+    """Every number in the input, as given and rounded to 0, 1 and 2 decimals, so "1,240.50" may be written "1,241"."""
     allowed = set()
     for value in numbers_in(json.dumps(data)):
-        allowed |= {value.quantize(Decimal(10) ** -d, rounding=ROUND_HALF_UP).normalize() for d in (0, 1, 2)}
+        allowed |= {value} | {value.quantize(Decimal(10) ** -d, rounding=ROUND_HALF_UP).normalize() for d in (0, 1, 2)}
     # ponytail: small counts ("top 3", "2 SKUs") are always allowed; tighten if the model abuses it.
     return allowed | {Decimal(n) for n in range(1, 6)}
 

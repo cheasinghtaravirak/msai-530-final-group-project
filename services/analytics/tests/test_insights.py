@@ -47,6 +47,7 @@ GOOD = {
 def test_numbers_may_be_rounded_but_not_invented():
     assert llm.invented_numbers({"t": "Revenue 1,241 (8% down) on 2026-03-09, top 3"}, DATA) == set()
     assert llm.invented_numbers({"t": "Revenue 1,500"}, DATA) == {Decimal(1500)}
+    assert llm.invented_numbers({"t": "WAPE 0.6424, about 0.64"}, {"wape": 0.6424}) == set()
 
 
 SHAPE_ONLY = llm.Prompt(
