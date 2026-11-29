@@ -12,23 +12,85 @@ You need Docker Desktop (give it at least 8 GB of memory) and Python 3 for one s
 
 ```bash
 pip install cryptography
-python scripts/gen_env.py        # once: creates .env with secrets and JWT keys
-docker compose up -d --build     # first build takes a few minutes
+python scripts/gen_env.py          # once: creates .env with secrets and JWT keys
+docker compose up -d --build       # first build takes a few minutes
+docker compose run --rm seed       # demo data: about 5 minutes, safe to run again
 ```
+
+`seed` creates the branches, users, products, prices and suppliers through the APIs, loads about 6 months of sales history, then runs the nightly jobs once (day close, forecast, reorder suggestions, briefings), so every screen has data.
 
 | URL | What |
 |---|---|
 | http://localhost:8080 | Web app and APIs (`/api/<service>/...`) |
 | http://localhost:8081 | Kafka UI: topics, messages, consumer lag, DLQs |
 
-Log in as `hq@demo.local` / `demo1234` (HQ admin, created on first start).
+Port 8080 taken? Set `GATEWAY_PORT=8090` in `.env` and use http://localhost:8090.
+
+**LLM.** Briefings and "Why?" explanations use Ollama on the host (`ollama pull gemma4:12b`, then keep `ollama serve` running). Without Ollama, set `LLM_PROVIDER=fake` in `.env` and run `docker compose up -d` again: the text then comes from the code template, checked the same way.
 
 Check that everything is up:
 
 ```bash
 docker compose ps                                   # kafka-init "Exited (0)" is expected
 curl http://localhost:8080/api/analytics/health
+python scripts/smoke.py                              # sell, watch stock and sales update, refund (~30 s)
 ```
+
+## Demo accounts
+
+Every password is `demo1234`.
+
+| Email | Role | Sees |
+|---|---|---|
+| `hq@demo.local` | HQ admin | Company dashboard (briefing, branch comparison, best sellers), branches, products, scheduled jobs |
+| `manager.br01@demo.local` … `manager.br05@demo.local` | Branch manager | Branch dashboard, stock, sales history, reorder suggestions, forecast, purchase orders, POS |
+| `cashier.br01@demo.local` … `cashier.br05@demo.local` | Cashier | POS and today's sales |
+
+Branches: BR-01 Riverside, BR-02 Toul Kork, BR-03 Old Market, BR-04 Battambang Centre, BR-05 Ochheuteal.
+
+## Demo walkthrough
+
+1. **HQ** (`hq@demo.local`): the company dashboard shows the morning briefing, revenue by branch and best sellers. Pick another month at the top right.
+2. **Sell** (`cashier.br04@demo.local`): POS → search an item → pay. In Kafka UI, `order.completed` and then `stock.adjusted` appear.
+3. **Manager** (`manager.br04@demo.local`): "Today so far" on the branch dashboard includes the sale, and Stock shows the lower count.
+4. **Forecast**: the chart shows 8 weeks of sales, the 14-day forecast with its range, and the WAPE next to the "same day last week" baseline.
+5. **Reorder**: Reorder suggestions → "Why?" explains a suggestion → Approve. Within a few seconds the purchase order appears under Purchase orders. Receive it, and Stock goes up by that amount.
+
+The nightly jobs run at 00:30 Phnom Penh time. To refresh them now, log in as HQ → Scheduled jobs → Run now (`nightly` runs all of them in order).
+
+## Failure demos
+
+**Inventory down, stock catches up.**
+
+```bash
+docker compose stop inventory-worker
+```
+
+Sell something at the POS: the sale succeeds, because Order doesn't wait for Inventory. In Kafka UI → Consumers, the `inventory` group shows lag on `order.completed`. Then:
+
+```bash
+docker compose start inventory-worker
+```
+
+The lag drains and the Stock page shows the lower count within seconds. Each sale is applied once: the movement table has a unique key per order line.
+
+**Ollama down, the briefing falls back.** With `LLM_PROVIDER=ollama`, quit Ollama, then HQ → Scheduled jobs → Run now `briefing`. Each briefing and explanation is tried twice, then the code template is stored, and the card says "Automatic summary" instead of "Written by gemma4:12b". Start Ollama and run `briefing` again to get LLM text back. The same fallback happens when the model's reply has the wrong shape or quotes a number that isn't in the input.
+
+**Each service is locked to its own database.**
+
+```bash
+docker compose exec postgres psql -U order_svc -d inventory_db -c "select 1"
+# FATAL:  permission denied for database "inventory_db"
+```
+
+## Tests
+
+```bash
+docker compose exec analytics pytest       # also: admin, catalog, inventory, order
+cd web && npm run typecheck && npm run lint
+```
+
+Tests run against each service's database inside a transaction that is rolled back, so they leave the demo data alone.
 
 ## What's running
 
