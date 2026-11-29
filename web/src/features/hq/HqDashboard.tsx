@@ -1,7 +1,8 @@
 import { Card, Grid, Skeleton, Stack } from "@mantine/core";
-import { IconChartLine, IconFileText } from "@tabler/icons-react";
+import { IconChartLine } from "@tabler/icons-react";
 
 import { EmptyState, PageHeader, StatTile } from "../../ui";
+import { BriefingCard } from "../insights/BriefingCard";
 import { useBranches } from "./BranchesPage";
 
 export function HqDashboard() {
@@ -35,11 +36,7 @@ export function HqDashboard() {
           </Card>
         </Grid.Col>
         <Grid.Col span={12}>
-          <Card>
-            <EmptyState icon={IconFileText} title="Morning briefing">
-              A short written summary of the company's numbers, prepared each night. Arrives in Phase 4.
-            </EmptyState>
-          </Card>
+          <BriefingCard branchId="ALL" />
         </Grid.Col>
       </Grid>
     </Stack>

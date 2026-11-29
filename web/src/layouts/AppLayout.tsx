@@ -20,6 +20,7 @@ import {
   IconBuildingStore,
   IconCashRegister,
   IconChartBar,
+  IconChartLine,
   IconCheck,
   IconClockPlay,
   IconDeviceDesktop,
@@ -32,6 +33,7 @@ import {
   IconReceiptRefund,
   IconSun,
   IconSunMoon,
+  IconTruckDelivery,
   type Icon,
 } from "@tabler/icons-react";
 import { NavLink as RouterLink, Outlet, useLocation } from "react-router-dom";
@@ -63,6 +65,8 @@ const NAV: { section: string; items: NavItem[] }[] = [
       { label: "Branch dashboard", to: "/branch", icon: IconChartBar, roles: ["HQ_ADMIN", "BRANCH_MANAGER"] },
       { label: "Stock", to: "/branch/stock", icon: IconBox, roles: ["BRANCH_MANAGER"] },
       { label: "Sales history", to: "/branch/sales", icon: IconReceiptRefund, roles: ["BRANCH_MANAGER"] },
+      { label: "Reorder suggestions", to: "/branch/reorders", icon: IconTruckDelivery, roles: ["BRANCH_MANAGER"] },
+      { label: "Forecast", to: "/branch/forecast", icon: IconChartLine, roles: ["BRANCH_MANAGER"] },
     ],
   },
   {
