@@ -74,6 +74,14 @@ docker compose start inventory-worker
 
 The lag drains and the Stock page shows the lower count within seconds. Each sale is applied once: the movement table has a unique key per order line.
 
+**Analytics misses a sale, J1 finds it.** Stop the Analytics consumer, sell something at the POS, then run HQ → Scheduled jobs → Run now `reconcile`:
+
+```bash
+docker compose stop analytics-worker
+```
+
+The run's message shows the branch behind Order (for example `BR-01 0 orders $0.00 vs Order 1 orders $3.08`), the events it re-read from Kafka, and `Now every branch matches Order`. Start the consumer again (`docker compose start analytics-worker`): it skips the sale as a duplicate. Deleting a row from `fact_sales_line` and running `reconcile` brings it back the same way. Run `day_close` afterwards to update the reports.
+
 **LLM down, the briefing falls back.** Blank `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, run `docker compose up -d`, then HQ → Scheduled jobs → Run now `briefing`. Each briefing and explanation is tried twice, then the code template is stored, and the card says "Automatic summary" instead of "Written by claude-opus-5-5". Put the token back, run `docker compose up -d` and `briefing` again to get LLM text back. The same fallback happens when the model's reply has the wrong shape or quotes a number that isn't in the input.
 
 **Each service is locked to its own database.**

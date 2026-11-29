@@ -316,7 +316,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 - [x] `GET /recommendations`, `POST /recommendations/{id}/decision` → `decision` + `replenishment.approved` (E8) in one transaction
 - [ ] Scheduler: `run_scheduler` with J1 00:15, `run_nightly()` 00:30 (J2 → J3 → J5 → J7), J6 on the 4th; `job_run` logging
 - [x] `POST /jobs/{job}/run`, `GET /jobs/runs`
-- [ ] J1 reconcile with S7 and the timestamp re-read
+- [x] J1 reconcile with S7 and the timestamp re-read
 - [x] **Nov 30, LLM:**
   - [x] `insights/llm.py`: `LLMProvider` interface with `OllamaProvider` (httpx, `/api/chat`, `format` = JSON schema, 60 s timeout) and `FakeProvider`
   - [x] Prompts `briefing-v1` and `explain-v1`; input builders; schema + number validation; template fallback
@@ -357,7 +357,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
   - [ ] Stop `analytics-worker` → sell → start it → "today so far" catches up
   - [ ] Publish a malformed event → it lands in `<topic>.dlq`, and the consumer keeps going
   - [ ] Connect as `order_svc` to `inventory_db` → refused
-  - [ ] Delete one fact row → run J1 → it is restored from Kafka
+  - [x] Delete one fact row → run J1 → it is restored from Kafka
 - [ ] **Clean-machine run** on a second teammate's laptop, following only the README
 - [ ] Smoke test green on `main`
 - [ ] Unit tests from §13 in place
