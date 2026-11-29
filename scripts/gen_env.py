@@ -4,6 +4,8 @@ Usage:
     pip install cryptography
     python scripts/gen_env.py           # refuses to overwrite an existing .env
     python scripts/gen_env.py --force   # overwrite (then also reset the postgres volume)
+    python scripts/gen_env.py --deploy .env.railway   # for a public deployment: also random
+                                                      # passwords (databases, HQ, demo users) and DEBUG=0
 """
 
 import base64
@@ -26,9 +28,23 @@ def b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+DEPLOY_PASSWORDS = [
+    "POSTGRES_PASSWORD",
+    "ADMIN_DB_PASSWORD",
+    "CATALOG_DB_PASSWORD",
+    "INVENTORY_DB_PASSWORD",
+    "ORDER_DB_PASSWORD",
+    "ANALYTICS_DB_PASSWORD",
+    "BOOTSTRAP_ADMIN_PASSWORD",
+    "DEMO_PASSWORD",
+]
+
+
 def main() -> None:
-    if TARGET.exists() and "--force" not in sys.argv:
-        sys.exit(".env already exists. Use --force to overwrite it.")
+    deploy = "--deploy" in sys.argv
+    target = ROOT / sys.argv[sys.argv.index("--deploy") + 1] if deploy else TARGET
+    if target.exists() and "--force" not in sys.argv:
+        sys.exit(f"{target.name} already exists. Use --force to overwrite it.")
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     private_pem = key.private_bytes(
@@ -48,15 +64,20 @@ def main() -> None:
         "JWT_PUBLIC_KEY_B64": b64(public_pem),
     }
 
-    lines = []
+    if deploy:
+        values |= {name: secrets.token_urlsafe(18) for name in DEPLOY_PASSWORDS} | {"DEBUG": "0"}
+
+    lines, written = [], set()
     for line in EXAMPLE.read_text(encoding="utf-8").splitlines():
         name = line.split("=", 1)[0].strip()
         if not line.startswith("#") and "=" in line and name in values:
             line = f"{name}={values[name]}"
+            written.add(name)
         lines.append(line)
+    lines += [f"{name}={value}" for name, value in values.items() if name not in written]
 
-    TARGET.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"Wrote {TARGET}")
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"Wrote {target}")
 
 
 if __name__ == "__main__":

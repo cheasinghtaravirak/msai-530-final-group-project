@@ -21,7 +21,7 @@ from decimal import Decimal
 
 from generate_history import CATALOGUE, CATEGORIES
 
-PASSWORD = "demo1234"
+PASSWORD = os.environ.get("DEMO_PASSWORD", "demo1234")  # every seeded manager and cashier
 BASE_PRICES_FROM = date(2025, 1, 1)
 BARCODE_PREFIX = "884"  # GS1 prefix for Cambodia
 SUPPLIER_COST_SHARE = Decimal("0.70")

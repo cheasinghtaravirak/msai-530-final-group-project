@@ -22,9 +22,16 @@ from seed_reference import PASSWORD, Api  # noqa: E402
 TIMEOUT_SECONDS = 15
 
 
+def password_for(email: str) -> str:
+    """The HQ admin has its own password on a deployment (gen_env.py --deploy); seeded staff share DEMO_PASSWORD."""
+    if email == os.environ.get("BOOTSTRAP_ADMIN_EMAIL", "hq@demo.local"):
+        return os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", PASSWORD)
+    return PASSWORD
+
+
 def login(base_url: str, email: str) -> Api:
     api = Api(base_url)
-    api.token = api("POST", "/admin/auth/login", {"email": email, "password": PASSWORD})["access_token"]
+    api.token = api("POST", "/admin/auth/login", {"email": email, "password": password_for(email)})["access_token"]
     return api
 
 

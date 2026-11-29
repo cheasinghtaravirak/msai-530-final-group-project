@@ -17,6 +17,8 @@ COPY libs/retail_common/retail_common /libs/retail_common/retail_common
 RUN pip install /libs/retail_common -r /app/requirements.txt
 
 COPY services/${SERVICE} /app
+# The demo-data scripts, for the seed job (docker compose run --rm seed, or a one-off on Railway).
+COPY seed /seed
 
 ENV SERVICE_NAME=${SERVICE}
 EXPOSE 8000
