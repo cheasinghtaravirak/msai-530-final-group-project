@@ -309,36 +309,36 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 **Goal:** every item in the definition of done (1–7) works.
 
 ### M4
-- [ ] Reports: `GET /reports/sales` (branch and company, day and month), `GET /reports/branches/compare?month=`, `GET /reports/top-skus`
-- [ ] J3 forecast: Holt-Winters for 8+ weeks of history, weekday average for 2–8 weeks, a simple fallback for new SKUs; low/mid/high values; WAPE vs the naive baseline
-- [ ] `GET /forecasts?branch_id=&sku=` (forecast + actuals for the chart)
-- [ ] J5 replenishment: formula from §9.3 with a human-readable `reason`; expire old suggestions
-- [ ] `GET /recommendations`, `POST /recommendations/{id}/decision` → `decision` + `replenishment.approved` (E8) in one transaction
+- [ ] Reports: `GET /reports/sales` (branch and company, day and month), `GET /reports/branches/compare?month=`, `GET /reports/top-skus` (compare and top-skus built; `reports/sales` still branch + day only)
+- [x] J3 forecast: Holt-Winters for 8+ weeks of history, weekday average for 2–8 weeks, a simple fallback for new SKUs; low/mid/high values; WAPE vs the naive baseline
+- [x] `GET /forecasts?branch_id=&sku=` (forecast + actuals for the chart)
+- [x] J5 replenishment: formula from §9.3 with a human-readable `reason`; expire old suggestions
+- [x] `GET /recommendations`, `POST /recommendations/{id}/decision` → `decision` + `replenishment.approved` (E8) in one transaction
 - [ ] Scheduler: `run_scheduler` with J1 00:15, `run_nightly()` 00:30 (J2 → J3 → J5 → J7), J6 on the 4th; `job_run` logging
-- [ ] `POST /jobs/{job}/run`, `GET /jobs/runs`
+- [x] `POST /jobs/{job}/run`, `GET /jobs/runs`
 - [ ] J1 reconcile with S7 and the timestamp re-read
-- [ ] **Nov 30, LLM:**
-  - [ ] `insights/llm.py`: `LLMProvider` interface with `OllamaProvider` (httpx, `/api/chat`, `format` = JSON schema, 60 s timeout) and `FakeProvider`
-  - [ ] Prompts `briefing-v1` and `explain-v1`; input builders; schema + number validation; template fallback
-  - [ ] J7: briefings per branch and for the company, plus up to 20 explanations per branch
-  - [ ] `GET /briefings`, `POST /recommendations/{id}/explain`
+- [x] **Nov 30, LLM:**
+  - [x] `insights/llm.py`: `LLMProvider` interface with `OllamaProvider` (httpx, `/api/chat`, `format` = JSON schema, 60 s timeout) and `FakeProvider`
+  - [x] Prompts `briefing-v1` and `explain-v1`; input builders; schema + number validation; template fallback
+  - [x] J7: briefings per branch and for the company, plus up to 20 explanations per branch
+  - [x] `GET /briefings`, `POST /recommendations/{id}/explain`
 
 ### M3
-- [ ] Inventory consumer: E8 REORDER → `purchase_order` + `po_line`, `on_order += qty`; UNIQUE `recommendation_id`
-- [ ] `GET /purchase-orders`, `POST /receipts` against a PO (partial or full; `on_order` decreases, `on_hand` increases, status `PARTIAL`/`RECEIVED`)
+- [x] Inventory consumer: E8 REORDER → `purchase_order` + `po_line`, `on_order += qty`; UNIQUE `recommendation_id`
+- [x] `GET /purchase-orders`, `POST /receipts` against a PO (partial or full; `on_order` decreases, `on_hand` increases, status `PARTIAL`/`RECEIVED`)
 - [ ] Then: help with the failure demo scripts (Phase 5)
 
 ### M1
-- [ ] Branch dashboard: today so far, last 30 days, this month vs last; briefing card
-- [ ] Company dashboard and branch comparison table and chart; company briefing card
-- [ ] Forecast vs actual chart (SKU picker, 14-day low/high band, WAPE badge)
-- [ ] Reorder suggestions: table with approve / edit quantity / reject and an expandable "Why?"
-- [ ] Purchase orders list and receive-goods form
+- [ ] Branch dashboard: today so far, last 30 days, this month vs last; briefing card (today so far and briefing built)
+- [x] Company dashboard and branch comparison table and chart; company briefing card
+- [x] Forecast vs actual chart (SKU picker, 14-day low/high band, WAPE badge)
+- [x] Reorder suggestions: table with approve / edit quantity / reject and an expandable "Why?"
+- [x] Purchase orders list and receive-goods form
 
 ### M2
 - [ ] HQ jobs page ("Run now" buttons + run history) and the HQ users screen, taken from M1
 - [ ] `seed` container: reference seed + history load + `POST /jobs/nightly/run` in one command
-- [ ] README: setup, demo accounts, how to run each failure demo
+- [x] README: setup, demo accounts, how to run each failure demo
 
 ### Exit check (Monday evening)
 - [ ] From a **fresh** `docker compose down -v && docker compose up` + seed, the definition-of-done items 1–7 all work

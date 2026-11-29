@@ -235,6 +235,29 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  seed:  # one-shot demo data, not started by "up": docker compose run --rm seed
+    image: retail/analytics
+    build: { context: ., dockerfile: services/Dockerfile, args: { SERVICE: analytics } }
+    profiles: ["seed"]
+    command: ["python", "/seed/run_all.py"]
+    volumes: ["./seed:/seed:ro"]
+    environment:
+      API_BASE_URL: http://gateway/api
+      PYTHONPYCACHEPREFIX: /tmp/pycache  # /seed is read-only
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-hq@demo.local}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-demo1234}
+      ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD:-order}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:-inventory}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:-analytics}
+    depends_on:
+      gateway: { condition: service_started }
+      admin-relay: { condition: service_started }
+      catalog-relay: { condition: service_started }
+      analytics-scheduler: { condition: service_started }
+      analytics-worker: { condition: service_started }
+      inventory-worker: { condition: service_started }
+      order-worker: { condition: service_started }
+
 volumes:
   pgdata:
   kafkadata:
