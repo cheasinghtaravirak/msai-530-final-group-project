@@ -380,7 +380,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
   8. Failure handling and trade-offs (§11)
   9. Live demo
   10. What we'd do next (Option B, the full target architecture)
-- [ ] Export the Mermaid diagrams from the design doc to PNG/SVG for the slides and `docs/diagrams/`
+- [x] Export the Mermaid diagrams from the design doc to PNG/SVG for the slides and `docs/diagrams/` (`python3 scripts/export_diagrams.py`)
 - [ ] Two timed rehearsals of the full 15 minutes
 - [ ] **Record a backup video of the full demo** in case something fails live
 - [ ] On the day: arrive early, run `docker compose up` + seed + `POST /jobs/nightly/run` at least 30 minutes before, check that `.env` has `CLAUDE_CODE_OAUTH_TOKEN` and `LLM_PROVIDER=claude` (the briefing card says "Written by claude-opus-5-5"), close other heavy apps
