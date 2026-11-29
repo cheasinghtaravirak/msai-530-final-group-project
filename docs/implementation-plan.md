@@ -341,7 +341,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 - [x] README: setup, demo accounts, how to run each failure demo
 
 ### Exit check (Monday evening)
-- [ ] From a **fresh** `docker compose down -v && docker compose up` + seed, the definition-of-done items 1–7 all work
+- [x] From a **fresh** `docker compose down -v && docker compose up` + seed, the definition-of-done items 1–7 all work (Nov 29: up 26 s, seed 203 s, `python3 scripts/dod_check.py` PASS, with `LLM_PROVIDER=fake`)
 - [x] The nightly pipeline run from the jobs page completes, and `job_run` shows each step (the seed starts it through the same `POST /jobs/nightly/run`)
 - [x] Briefing is shown with `claude-opus-5-5`; with `LLM_PROVIDER=fake` it is shown too
 
