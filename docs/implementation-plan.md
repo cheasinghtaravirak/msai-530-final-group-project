@@ -309,7 +309,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 **Goal:** every item in the definition of done (1–7) works.
 
 ### M4
-- [ ] Reports: `GET /reports/sales` (branch and company, day and month), `GET /reports/branches/compare?month=`, `GET /reports/top-skus` (compare and top-skus built; `reports/sales` still branch + day only)
+- [x] Reports: `GET /reports/sales` (branch and company, day and month), `GET /reports/branches/compare?month=`, `GET /reports/top-skus`
 - [x] J3 forecast: Holt-Winters for 8+ weeks of history, weekday average for 2–8 weeks, a simple fallback for new SKUs; low/mid/high values; WAPE vs the naive baseline
 - [x] `GET /forecasts?branch_id=&sku=` (forecast + actuals for the chart)
 - [x] J5 replenishment: formula from §9.3 with a human-readable `reason`; expire old suggestions

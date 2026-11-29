@@ -1,4 +1,5 @@
-from datetime import timedelta
+import re
+from datetime import date, timedelta
 
 from django.db.models import Count, Sum
 from django.utils import timezone
@@ -10,9 +11,11 @@ from retail_common.api import ApiError
 from retail_common.auth import BRANCH_MANAGER, HQ_ADMIN, HasRole
 
 from .models import AggSalesDaily, AggSalesMonthly, DimBranch, DimProduct, FactStockDaily
-from .rollups import daily_sales, month_bounds
+from .rollups import daily_sales, month_bounds, monthly_sales
 
 MAX_DAYS = 366
+MAX_MONTHS = 24
+MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 class DimBranchListView(APIView):
@@ -32,10 +35,34 @@ SalesQuery = type(
         "scope": serializers.ChoiceField(["branch", "company"], default="branch"),
         "branch_id": serializers.CharField(max_length=10, required=False),
         "grain": serializers.ChoiceField(["day", "month"]),
-        "from": serializers.DateField(required=False),
-        "to": serializers.DateField(required=False),
+        "from": serializers.CharField(required=False),  # YYYY-MM-DD for grain=day, YYYY-MM for grain=month
+        "to": serializers.CharField(required=False),
     },
 )
+
+
+def month_number(month: str) -> int:
+    year, number = map(int, month.split("-"))
+    return year * 12 + number
+
+
+def day_range(params: dict, today: date) -> tuple[date, date]:
+    try:
+        first, last = (date.fromisoformat(params[k]) if k in params else today for k in ("from", "to"))
+    except ValueError:
+        raise ApiError("VALIDATION_ERROR", "from and to are YYYY-MM-DD dates for grain=day") from None
+    if not 0 <= (last - first).days < MAX_DAYS:
+        raise ApiError("VALIDATION_ERROR", f"from must be on or before to, at most {MAX_DAYS} days apart")
+    return first, last
+
+
+def month_range(params: dict, today: date) -> tuple[str, str]:
+    first, last = (params.get(k, today.strftime("%Y-%m")) for k in ("from", "to"))
+    if not (MONTH.match(first) and MONTH.match(last)):
+        raise ApiError("VALIDATION_ERROR", "from and to are YYYY-MM months for grain=month")
+    if not 0 <= month_number(last) - month_number(first) < MAX_MONTHS:
+        raise ApiError("VALIDATION_ERROR", f"from must be on or before to, at most {MAX_MONTHS} months apart")
+    return first, last
 
 
 class SalesReportView(APIView):
@@ -45,15 +72,19 @@ class SalesReportView(APIView):
         query = SalesQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         params = query.validated_data
-        if params["scope"] != "branch" or params["grain"] != "day":
-            raise ApiError("VALIDATION_ERROR", "Only scope=branch with grain=day is available until Phase 4")
-        if "branch_id" not in params:
+        if params["scope"] == "company":
+            if not request.user.is_hq_admin:
+                raise exceptions.PermissionDenied("The company report is for head office")
+            branch_id = None
+        elif "branch_id" in params:
+            branch_id = params["branch_id"]
+        else:
             raise ApiError("VALIDATION_ERROR", "branch_id is required", details={"branch_id": ["Required."]})
         today = timezone.localdate()
-        first, last = params.get("from", today), params.get("to", today)
-        if not 0 <= (last - first).days < MAX_DAYS:
-            raise ApiError("VALIDATION_ERROR", f"from must be on or before to, at most {MAX_DAYS} days apart")
-        rows = daily_sales(params["branch_id"], first, last, today)
+        if params["grain"] == "day":
+            rows = daily_sales(branch_id, *day_range(params, today), today)
+        else:
+            rows = monthly_sales(branch_id, *month_range(params, today))
         return Response({"results": rows, "count": len(rows)})
 
 

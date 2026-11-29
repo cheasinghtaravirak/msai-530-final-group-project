@@ -31,7 +31,7 @@ Reports, forecasts, reorder suggestions and LLM briefings (design doc §4.5, §6
 | `POST /jobs/{job}/run` | HQ | 1 |
 | `GET /jobs/runs?job=&limit=` | HQ | 1 |
 | `GET /jobs/runs/{run_id}` | HQ | 1 |
-| `GET /reports/sales?scope=&branch_id=&grain=&from=&to=` | HQ, manager | 3 (`grain=day`, `scope=branch`), 4 (month, company) |
+| `GET /reports/sales?scope=&branch_id=&grain=&from=&to=` | HQ, manager (company: HQ) | 3 (day, branch), 4 (month, company) |
 | `GET /reports/branches/compare?month=` | HQ | 4 |
 | `GET /reports/top-skus?branch_id=&from=&to=&limit=` | HQ, manager | 4 |
 | `GET /forecasts?branch_id=&sku=` | HQ, manager | 4 |
@@ -104,10 +104,10 @@ One run, same shape as above. 404 `NOT_FOUND` if it doesn't exist. The Jobs page
 
 Revenue and units are net of refunds, counted on the refund day. `orders` counts the distinct orders sold in the period, refunded or not, so a refund lowers revenue and leaves `orders` alone. It is always counted from `fact_sales_line`, never summed from `agg_sales_daily.order_count`, which counts orders per SKU. `avg_basket` is `revenue / orders`, or `"0.00"` with no orders. With `scope=company`, `branch_id` is `ALL` and the numbers are the sum of every branch, so they always match the branch reports.
 
-Built in Phase 3: `scope=branch` with `grain=day`. Anything else returns 400 `VALIDATION_ERROR` until Phase 4.
-
-- `from` and `to` default to today. A range is at most 366 days and is not paginated.
-- Rows come newest first. Today is read live from the facts and always has a row when it is in the range, with zeros before the first sale. A past day has a row once `day_close` (J2) has written its `agg_sales_daily` rows.
+- `scope=company` is for HQ only (403 for a branch manager) and ignores `branch_id`.
+- Rows come newest first and are not paginated. A malformed `from`/`to`, `from` after `to`, or a range that is too long returns 400 `VALIDATION_ERROR`.
+- `grain=day`: `from` and `to` default to today, at most 366 days. Today is read live from the facts and always has a row when it is in the range, with zeros before the first sale. A past day has a row once `day_close` (J2) has written its `agg_sales_daily` rows.
+- `grain=month`: `from` and `to` default to the current month, at most 24 months. Months come from `agg_sales_monthly`, which holds closed days only, so the current month runs up to yesterday and has no row until its first day is closed. `status` is `FINAL` when every branch's month is final.
 
 ### `GET /reports/branches/compare?month=YYYY-MM`
 

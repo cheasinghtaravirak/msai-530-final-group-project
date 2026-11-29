@@ -130,16 +130,16 @@ def basket(revenue: Decimal, orders: int) -> Decimal:
     return (revenue / orders).quantize(Decimal("0.01")) if orders else Decimal("0.00")
 
 
-def daily_sales(branch_id: str, first: date, last: date, today: date) -> list[dict]:
-    facts = FactSalesLine.objects.filter(branch_id=branch_id, sale_date__range=(first, last))
+def daily_sales(branch_id: str | None, first: date, last: date, today: date) -> list[dict]:
+    """One row per day, newest first; today live from the facts. branch_id None is the company, as ALL."""
+    facts = FactSalesLine.objects.filter(sale_date__range=(first, last))
+    closed = AggSalesDaily.objects.filter(sale_date__range=(first, min(last, today - timedelta(days=1))))
+    if branch_id:
+        facts, closed = facts.filter(branch_id=branch_id), closed.filter(branch_id=branch_id)
     orders = dict(facts.values("sale_date").annotate(n=SALE_ORDERS).values_list("sale_date", "n"))
     days = {
         row["sale_date"]: row
-        for row in AggSalesDaily.objects.filter(
-            branch_id=branch_id, sale_date__range=(first, min(last, today - timedelta(days=1)))
-        )
-        .values("sale_date")
-        .annotate(
+        for row in closed.values("sale_date").annotate(
             revenue=Sum("revenue"),
             units=Sum("units"),
             provisional=Count("sku", filter=Q(status=Status.PROVISIONAL)),
@@ -157,7 +157,7 @@ def daily_sales(branch_id: str, first: date, last: date, today: date) -> list[di
     return [
         {
             "period": day.isoformat(),
-            "branch_id": branch_id,
+            "branch_id": branch_id or "ALL",
             "revenue": f"{row['revenue']:.2f}",
             "units": row["units"],
             "orders": orders.get(day, 0),
@@ -165,4 +165,34 @@ def daily_sales(branch_id: str, first: date, last: date, today: date) -> list[di
             "status": row["status"],
         }
         for day, row in sorted(days.items(), reverse=True)
+    ]
+
+
+def monthly_sales(branch_id: str | None, first: str, last: str) -> list[dict]:
+    """One row per YYYY-MM month from agg_sales_monthly, newest first. That table holds closed days only,
+    so the current month runs to yesterday. branch_id None is the company, as ALL: the sum of the branches."""
+    months = AggSalesMonthly.objects.filter(month__range=(first, last))
+    if branch_id:
+        months = months.filter(branch_id=branch_id)
+    rows = (
+        months.values("month")
+        .annotate(
+            revenue=Sum("revenue"),
+            units=Sum("units"),
+            orders=Sum("orders"),
+            provisional=Count("branch_id", filter=Q(status=Status.PROVISIONAL)),
+        )
+        .order_by("-month")
+    )
+    return [
+        {
+            "period": r["month"],
+            "branch_id": branch_id or "ALL",
+            "revenue": f"{r['revenue']:.2f}",
+            "units": r["units"],
+            "orders": r["orders"],
+            "avg_basket": f"{basket(r['revenue'], r['orders']):.2f}",
+            "status": Status.PROVISIONAL if r["provisional"] else Status.FINAL,
+        }
+        for r in rows
     ]
