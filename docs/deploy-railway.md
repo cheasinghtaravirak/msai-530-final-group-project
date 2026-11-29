@@ -44,11 +44,18 @@ Deployed this way on Nov 29 (Trial plan): every service online, the seed loaded 
    - Add the volumes for `postgres` and `kafka`. `postgres` keeps its data in a `pgdata` subfolder (`PGDATA`), and `kafka` runs as root (`RAILWAY_RUN_UID=0`) because Railway volumes are root-owned.
    - The Django services get `PORT=8000`: Railway health-checks the port in `PORT`, and without it the deploy waits on its health check forever. The gateway gets `PORT=80`.
    - `kafka-init` and `seed` are one-off jobs. They retry on failure and exit when done. Deploy `kafka-init` before the workers so the topics exist.
-   - Changes are staged: press Deploy (top left) to apply them. Deploying a few services at a time makes a failure easy to find.
+   - Changes are staged: press Deploy (top left) to apply them, and check that the bar is gone afterwards. Deploying a few services at a time makes a failure easy to find.
+   - After their first run, turn off auto-deploy for `kafka-init` and `seed` (Settings → Source → "Auto deploys when pushed to GitHub" → Disable). Otherwise every push to `main` reruns them, and the seed's nightly jobs make about 100 Claude calls each time. Press Redeploy to run one by hand.
 
 5. **Generate a domain for `gateway`** (Settings → Networking). Railway detects port 80.
 
-6. **Seed** once everything is running: deploy the `seed` service. It waits for the gateway and Kafka, loads about 6 months of history, then runs the nightly jobs, including about 100 Claude explanations (allow 15 minutes; about 8 minutes without an API key, when every explanation falls back to the template). Once the key is added, HQ → Scheduled jobs → Run now `briefing` replaces the template text.
+6. **Seed** once everything is running: deploy the `seed` service. It waits for the gateway and Kafka, loads about 6 months of history, then runs the nightly jobs, including about 100 Claude explanations (allow 15 minutes; about 8 minutes without an API key, when every explanation falls back to the template). Once the key is added, HQ → Scheduled jobs → Run now `briefing` replaces the template text: each run rewrites up to 20 template explanations per branch, largest suggestions first, and the nightly run picks up the rest.
+
+   Without signing in, queue the same run from the `analytics` service's Console tab (wait for the shell prompt before typing; keys typed on the canvas are Railway shortcuts):
+
+   ```bash
+   python manage.py shell -c "from jobs.models import JobRun as J; J.objects.create(job='briefing', trigger='MANUAL', requested_by='railway-console')"
+   ```
 
 7. **Check it** from your machine, with the passwords from `.env.railway`:
 
@@ -63,3 +70,14 @@ Deployed this way on Nov 29 (Trial plan): every service online, the seed loaded 
 - Log in as `hq@demo.local` with `BOOTSTRAP_ADMIN_PASSWORD`. Managers and cashiers (`manager.br01@demo.local`, `cashier.br01@demo.local`, ...) share `DEMO_PASSWORD`. Anyone with the URL and a password can sell, refund and approve orders.
 - Railway bills by usage. About 16 containers using around 3 GB of RAM in total, so check the estimate in the Railway dashboard after the first day.
 - The analytics scheduler must run as exactly one instance: never add replicas to `analytics-scheduler`.
+- Railway marks everything written to stderr as an error, so gunicorn's startup lines and Postgres's checkpoint and shutdown lines show up under "Error logs". Search the logs for `Traceback` to find real failures.
+
+## Refreshing the data
+
+The history ends the day before the first seed, and a rerun of `seed` keeps that window (`seed/load_history.py`). To make it end yesterday again, as before a demo, wipe the data and seed again. This deletes every sale made on the deployment:
+
+1. Wipe the `postgres` and `kafka` volumes (each volume → Settings → Wipe volume), then redeploy both.
+2. Redeploy `kafka-init`, then every other service, so they reconnect to the empty databases and topics.
+3. Redeploy `seed` and allow about 15 minutes.
+
+These steps mirror `docker compose down -v` locally and have not been run on Railway yet.

@@ -12,7 +12,17 @@ from .registry import JOBS
 class JobRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = JobRun
-        fields = ["run_id", "job", "trigger", "status", "requested_by", "message", "created_at", "started_at", "finished_at"]
+        fields = [
+            "run_id",
+            "job",
+            "trigger",
+            "status",
+            "requested_by",
+            "message",
+            "created_at",
+            "started_at",
+            "finished_at",
+        ]
 
 
 class RunJobView(APIView):
@@ -22,7 +32,9 @@ class RunJobView(APIView):
 
     def post(self, request, job):
         if job not in JOBS:
-            raise ApiError("UNKNOWN_JOB", f"Unknown job {job!r}", status=status.HTTP_404_NOT_FOUND, details={"jobs": sorted(JOBS)})
+            raise ApiError(
+                "UNKNOWN_JOB", f"Unknown job {job!r}", status=status.HTTP_404_NOT_FOUND, details={"jobs": sorted(JOBS)}
+            )
         run = JobRun.objects.create(job=job, trigger=JobRun.Trigger.MANUAL, requested_by=request.user.id)
         return Response(JobRunSerializer(run).data, status=status.HTTP_202_ACCEPTED)
 
