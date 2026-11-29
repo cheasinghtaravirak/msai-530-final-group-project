@@ -28,7 +28,7 @@ Reports, forecasts, reorder suggestions and LLM briefings (design doc §4.5, §6
 |---|---|---|
 | `GET /health` | anyone | 1 |
 | `GET /dims/branches` | HQ, manager | 1 |
-| `POST /jobs/{job}/run` | HQ | 1 (jobs are placeholders until Phases 3–4) |
+| `POST /jobs/{job}/run` | HQ | 1 |
 | `GET /jobs/runs?job=&limit=` | HQ | 1 |
 | `GET /jobs/runs/{run_id}` | HQ | 1 |
 | `GET /reports/sales?scope=&branch_id=&grain=&from=&to=` | HQ, manager | 3 (`grain=day`, `scope=branch`), 4 (month, company) |
@@ -253,5 +253,6 @@ Jobs in Phase 3:
 
 - `day_close` (J2) recomputes `agg_sales_daily` for every day in `dirty_day` and for yesterday, clears those markers in the same transaction, writes yesterday's `fact_stock_daily` from `stock_current`, and marks days more than 3 days old `FINAL`. It then recomputes `agg_sales_monthly` for the months those days fall in.
 - `month_close` (J6) recomputes `agg_sales_monthly` for every month that has daily rows. A month is `FINAL` when it has ended and all its days are final.
+- `reconcile` (J1, 00:15) compares yesterday's and today's order count and net total per branch in `fact_sales_line` with Order's `GET /internal/sales-summary` (S7). Refunds count on the refund day on both sides. On a mismatch it reads `order.completed` and `order.refunded` again from an hour before the earliest day that is off, with its own consumer (the main group's offsets are untouched), up to where each partition ended when it started, for at most 120 s. Every event goes through the normal handler, whose `ON CONFLICT DO NOTHING` skips stored lines, so a deleted fact row comes back too. The message lists each mismatch, how many sales lines were restored, and whether every branch now matches. The restored days are marked in `dirty_day` for the next `day_close`.
 
 `scripts/fake_orders.py` publishes test `order.completed` events.

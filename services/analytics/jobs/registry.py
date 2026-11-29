@@ -1,7 +1,4 @@
-"""The jobs Analytics runs (design doc §8.2). Each job returns a short message for job_run.
-
-J1 (reconcile) is a placeholder; the others are built.
-"""
+"""The jobs Analytics runs (design doc §8.2). Each job returns a short message for job_run."""
 
 import logging
 from collections.abc import Callable
@@ -10,13 +7,14 @@ from django.utils import timezone
 from forecasting.job import run_forecast
 from insights.briefing import run_briefing
 from replenishment.job import run_replenishment
+from reporting import reconcile as j1
 from reporting import rollups
 
 log = logging.getLogger(__name__)
 
 
-def reconcile() -> str:  # J1, 00:15
-    return "placeholder: reconcile not implemented yet"
+def reconcile() -> str:  # J1, 00:15: yesterday, and today for "Run now" in the demo
+    return j1.reconcile(timezone.localdate())
 
 
 def day_close() -> str:  # J2
