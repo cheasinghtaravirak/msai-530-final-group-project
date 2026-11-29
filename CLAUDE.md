@@ -6,7 +6,7 @@ Django microservices (admin, catalog, inventory, order, analytics) + React/Vite 
 
 ## Running and changing code
 
-- First run: `python scripts/gen_env.py` (needs `cryptography`), then `docker compose up -d --build`. Without Ollama on the host, set `LLM_PROVIDER=fake` in `.env`. Never read or commit `.env`.
+- First run: `python scripts/gen_env.py` (needs `cryptography`), then `docker compose up -d --build`. The LLM is Claude via the Agent SDK (`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`); without a token, set `LLM_PROVIDER=fake` in `.env`. Never read or commit `.env`.
 - Code is baked into images, not mounted. After editing a service, rebuild it and its worker: `docker compose up -d --build order order-worker`. A change in `libs/retail_common` needs a rebuild of every service.
 - Migrations: `scripts/makemigrations.sh <service> [app ...]` (shared lib: `scripts/makemigrations.sh admin retail_common`). Don't run `manage.py makemigrations` locally. Migrations apply on container start.
 - Tests run inside the service container: `docker compose exec <service> pytest`. pytest-django is not installed yet. Add it to `libs/retail_common/pyproject.toml` when writing the first tests.

@@ -26,7 +26,7 @@ docker compose run --rm seed       # demo data: about 5 minutes, safe to run aga
 
 Port 8080 taken? Set `GATEWAY_PORT=8090` in `.env` and use http://localhost:8090.
 
-**LLM.** Briefings and "Why?" explanations use Ollama on the host (`ollama pull gemma4:12b`, then keep `ollama serve` running). Without Ollama, set `LLM_PROVIDER=fake` in `.env` and run `docker compose up -d` again: the text then comes from the code template, checked the same way.
+**LLM.** Briefings and "Why?" explanations use Claude through the Claude Agent SDK, billed to your Claude plan (Pro, Max, Ultra, Team or Enterprise). Run `claude setup-token`, put the token in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, and run `docker compose up -d` again. The model is `CLAUDE_MODEL` (default `claude-opus-5-5`). The token is personal: use it only on your own machine. Without one, set `LLM_PROVIDER=fake`: the text then comes from the code template, checked the same way. `LLM_PROVIDER=ollama` still works with Ollama on the host.
 
 Check that everything is up:
 
@@ -74,7 +74,7 @@ docker compose start inventory-worker
 
 The lag drains and the Stock page shows the lower count within seconds. Each sale is applied once: the movement table has a unique key per order line.
 
-**Ollama down, the briefing falls back.** With `LLM_PROVIDER=ollama`, quit Ollama, then HQ → Scheduled jobs → Run now `briefing`. Each briefing and explanation is tried twice, then the code template is stored, and the card says "Automatic summary" instead of "Written by gemma4:12b". Start Ollama and run `briefing` again to get LLM text back. The same fallback happens when the model's reply has the wrong shape or quotes a number that isn't in the input.
+**LLM down, the briefing falls back.** Blank `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, run `docker compose up -d`, then HQ → Scheduled jobs → Run now `briefing`. Each briefing and explanation is tried twice, then the code template is stored, and the card says "Automatic summary" instead of "Written by claude-opus-5-5". Put the token back, run `docker compose up -d` and `briefing` again to get LLM text back. The same fallback happens when the model's reply has the wrong shape or quotes a number that isn't in the input.
 
 **Each service is locked to its own database.**
 
@@ -105,7 +105,7 @@ Tests run against each service's database inside a transaction that is rolled ba
 | `kafka` | Single broker, KRaft mode. Topics are created by `kafka-init` from `libs/retail_common/retail_common/topics.py` |
 | `kafka-ui` | Kafka web UI |
 
-Ollama is **not** in Docker: it runs on the host. Analytics calls it at `OLLAMA_URL` (default `http://host.docker.internal:11434`, model `gemma4:12b`). Without Ollama, set `LLM_PROVIDER=fake` in `.env`.
+The LLM is **not** in Docker. With `LLM_PROVIDER=claude` (the default), analytics runs the Claude Code binary bundled with `claude-agent-sdk`, with no tools, and asks for JSON matching the prompt's schema. With `LLM_PROVIDER=ollama`, it calls Ollama on the host at `OLLAMA_URL` (model `OLLAMA_MODEL`).
 
 ## Repository layout
 
