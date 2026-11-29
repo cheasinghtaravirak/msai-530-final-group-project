@@ -61,6 +61,7 @@ class Recommendation(models.Model):
     supplier_id = models.UUIDField(null=True, blank=True)
     source_branch_id = models.CharField(max_length=10, null=True, blank=True)
     reason = models.TextField()
+    inputs = models.JSONField(default=dict, blank=True)  # the §9.3 numbers, for the "Why?" explanation
     status = models.CharField(max_length=8, choices=Status.choices, default=Status.PENDING)
 
     class Meta:

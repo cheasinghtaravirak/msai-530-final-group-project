@@ -186,7 +186,7 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
 
 ### `POST /recommendations/{id}/explain`
 
-Returns the stored "Why?" explanation. If there isn't one yet, it calls the LLM first, which can take up to a minute. If the LLM fails, the recommendation's `reason` is returned with `status` `FALLBACK`.
+Returns the stored "Why?" explanation. J7 pre-generates them for the 20 largest pending suggestions per branch. If there isn't one yet, it calls the LLM first, which can take up to a minute. If the LLM fails twice, a sentence built in code from the same numbers is returned with `status` `FALLBACK` and `model` `TEMPLATE` (the plain `reason` for suggestions made before J5 stored its numbers). 403 for another branch's manager.
 
 ```json
 {"recommendation_id": "c0a1…", "text": "BR-04 is expected to sell about 42 cans over the next 14 days…",
@@ -208,7 +208,7 @@ The morning briefing for a branch, or for the company with `branch_id=ALL` (HQ o
 }
 ```
 
-With `status` `FALLBACK`, `model` is `TEMPLATE` and the card shows "Automatic summary".
+With `status` `FALLBACK`, `model` is `TEMPLATE` and the card shows "Automatic summary". Every reply is checked: it must match the shape above, and every number in it must appear in `input_json` (rounding allowed). A failed check is retried once before the template is stored. With `LLM_PROVIDER=fake`, `model` is `fake` and the text is the template, checked the same way. J7 rerun on the same day replaces that day's briefing.
 
 ## Stock policies
 
