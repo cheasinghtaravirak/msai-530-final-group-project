@@ -326,7 +326,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 ### M3
 - [x] Inventory consumer: E8 REORDER → `purchase_order` + `po_line`, `on_order += qty`; UNIQUE `recommendation_id`
 - [x] `GET /purchase-orders`, `POST /receipts` against a PO (partial or full; `on_order` decreases, `on_hand` increases, status `PARTIAL`/`RECEIVED`)
-- [ ] Then: help with the failure demo scripts (Phase 5)
+- [x] Then: help with the failure demo scripts (Phase 5): `scripts/demo/drill.py`, PR #22
 
 ### M1
 - [x] Branch dashboard: today so far, last 30 days, this month vs last; briefing card
@@ -359,8 +359,8 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
   - [x] Connect as `order_svc` to `inventory_db` → refused (`db`, 1 s)
   - [x] Delete one fact row → run J1 → it is restored from Kafka
 - [ ] **Clean-machine run** on a second teammate's laptop, following only the README
-- [ ] Smoke test green on `main`
-- [ ] Unit tests from §13 in place
+- [x] Smoke test green on `main` (Nov 29, `a25f7d8`: PASS in 1.8 s)
+- [x] Unit tests from §13 in place: `python3 scripts/required_tests.py --run` maps each one to its test and runs them
 - [ ] Bug bash: every member walks through the demo script as a different role and logs issues
 - [ ] Timing: measure J7 on the demo laptop; note how early to run it before presenting. Measured on Nov 29 with Claude: 6 briefings and 35 explanations in 334 s, about 7 s per explanation; a fresh seed asks for about 100 explanations, so allow 15 minutes
 - [ ] Freeze `main` on Wednesday evening. After that, only demo-blocking fixes.
@@ -398,6 +398,8 @@ Keep it small and focused on logic the demo depends on. `pytest-django`, run in 
 | Order | Same `order_id` twice → one order; server ignores client prices; payment ≠ total → 400; missing price → S6 → `PRICE_UNAVAILABLE` on timeout |
 | Inventory | SALE movement per line; UNIQUE blocks a double deduction; stock can go negative; E8 twice → one PO |
 | Analytics | Fact insert is idempotent; a late event marks its day dirty and J2 recomputes it; reorder formula on a hand-worked example; forecast method chosen by history length; LLM output with an invented number → fallback |
+
+`scripts/required_tests.py` lists the test that covers each line of this table and checks that it exists; `--run` runs them in the service containers.
 
 **Smoke test** `scripts/smoke.py` (runs against the gateway, about 30 seconds): log in as cashier → look up an item → `POST /orders` → poll stock until it drops → poll "today so far" until it includes the sale → refund → poll until stock returns. Run it before every merge to `main` from Phase 3 on.
 
