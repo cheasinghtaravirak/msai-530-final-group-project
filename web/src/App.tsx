@@ -13,6 +13,7 @@ import { BranchesPage } from "./features/hq/BranchesPage";
 import { HqDashboard } from "./features/hq/HqDashboard";
 import { JobsPage } from "./features/hq/JobsPage";
 import { ProductsPage } from "./features/hq/ProductsPage";
+import { UsersPage } from "./features/hq/UsersPage";
 import { PosPage } from "./features/pos/PosPage";
 import { SalesHistoryPage, TodaysSalesPage } from "./features/sales/SalesPages";
 import { AppLayout } from "./layouts/AppLayout";
@@ -49,6 +50,14 @@ export function App() {
           element={
             <RequireRole roles={["HQ_ADMIN"]}>
               <BranchesPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="hq/users"
+          element={
+            <RequireRole roles={["HQ_ADMIN"]}>
+              <UsersPage />
             </RequireRole>
           }
         />
