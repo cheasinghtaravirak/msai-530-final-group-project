@@ -67,6 +67,9 @@ def test_generate_retries_once_then_falls_back_to_the_template():
     failed = llm.generate(SHAPE_ONLY, DATA, Scripted({"wrong": "shape"}, httpx.ConnectError("no ollama")))
     assert (failed.status, failed.model, failed.output) == ("FALLBACK", "TEMPLATE", {"from": "template"})
 
+    invented_twice = llm.generate(SHAPE_ONLY, DATA, Scripted(invented, invented))
+    assert (invented_twice.status, invented_twice.output) == ("FALLBACK", {"from": "template"})
+
 
 def test_ollama_provider_asks_for_json_with_the_schema(monkeypatch):
     sent = {}
