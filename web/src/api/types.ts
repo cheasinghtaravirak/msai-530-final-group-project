@@ -119,3 +119,23 @@ export interface Briefing {
   output: { headline: string; highlights: string[]; risks: string[]; actions: string[] };
   created_at: string;
 }
+
+export interface BranchMonth {
+  branch_id: string;
+  name: string;
+  revenue: string;
+  units: number;
+  orders: number;
+  avg_basket: string;
+  growth_vs_last_year: string | null;
+  stockout_days: number;
+  status: "PROVISIONAL" | "FINAL";
+}
+
+export interface TopSku {
+  sku: string;
+  name: string;
+  category_name: string;
+  units: number;
+  revenue: string;
+}
