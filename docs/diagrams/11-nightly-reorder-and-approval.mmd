@@ -1,0 +1,20 @@
+sequenceDiagram
+  autonumber
+  participant B as Scheduler (APScheduler)
+  participant A as Analytics
+  participant M as Manager screen
+  participant Q as Kafka
+  participant I as Inventory
+
+  participant L as Claude
+  B->>A: 00:30 nightly pipeline: day_close (J2) → forecast_nightly (J3) → anomaly_check (J4) → replenishment_run (J5) → briefing (J7)
+  A->>A: write demand_forecast, sales_anomaly, recommendation (PENDING)
+  A->>L: J7: numbers per branch → briefing JSON (S8)
+  A->>A: write ai_briefing
+  M->>A: GET /recommendations?branch_id=BR-04 (S5)
+  M->>A: POST /recommendations/{id}/decision {APPROVED, final_qty} (S5)
+  A->>A: save decision + outbox row
+  A-)Q: replenishment.approved (E8)
+  Q-)I: create purchase_order, on_order += qty
+  I-)Q: stock.adjusted (E7)
+  Note over M,I: Later: goods arrive, manager posts POST /receipts against the PO (S3)

@@ -1,0 +1,75 @@
+erDiagram
+  DIM_BRANCH ||--o{ FACT_SALES_LINE : "sold at"
+  DIM_PRODUCT ||--o{ FACT_SALES_LINE : sold
+  DIM_BRANCH ||--o{ FACT_STOCK_DAILY : "stocked at"
+  FACT_SALES_LINE }o..|| AGG_SALES_DAILY : "summed into"
+  AGG_SALES_DAILY }o..|| AGG_SALES_MONTHLY : "summed into"
+  DIM_BRANCH {
+    string branch_id PK "copy of branch.upserted"
+    string name
+    string region
+    string status
+  }
+  DIM_PRODUCT {
+    string sku PK "copy of product.upserted"
+    string name
+    uuid category_id
+    string category_name
+    string brand
+  }
+  CALENDAR {
+    date calendar_date PK
+    int iso_week
+    int weekday
+    bool is_holiday
+  }
+  FACT_SALES_LINE {
+    uuid order_id PK
+    int line_no PK
+    string entry_type PK "SALE, REFUND"
+    string branch_id
+    string sku
+    string channel
+    date sale_date "date the sale or refund counts on"
+    int qty "negative for REFUND"
+    decimal net_amount "negative for REFUND"
+    uuid event_id
+  }
+  STOCK_CURRENT {
+    string branch_id PK
+    string sku PK
+    int on_hand
+    int on_order
+    int version
+  }
+  FACT_STOCK_DAILY {
+    string branch_id PK
+    string sku PK
+    date stock_date PK
+    int closing_on_hand
+    bool stockout_flag
+  }
+  DIRTY_DAY {
+    string branch_id PK
+    date sale_date PK
+    timestamp marked_at
+  }
+  AGG_SALES_DAILY {
+    string branch_id PK
+    string sku PK
+    date sale_date PK
+    int units
+    decimal revenue
+    int order_count
+    string status "PROVISIONAL, FINAL"
+    timestamp computed_at
+  }
+  AGG_SALES_MONTHLY {
+    string branch_id PK
+    string month PK "YYYY-MM"
+    decimal revenue
+    int units
+    int orders
+    decimal avg_basket
+    string status "PROVISIONAL, FINAL"
+  }

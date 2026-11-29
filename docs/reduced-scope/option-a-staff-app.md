@@ -34,7 +34,7 @@ One web app for staff, five backend services and one Kafka broker. All sales hap
 | Cross-branch comparison | Analytics: reporting module |
 | Sales forecasting | Analytics: forecasting module |
 | Stock replenishment recommendations | Analytics: replenishment module, approved by managers |
-| AI explanations for managers (added) | Analytics: insights module. A local LLM (Ollama) writes the morning briefing and explains each recommendation. |
+| AI explanations for managers (added) | Analytics: insights module. An LLM (Claude, through the Claude Agent SDK) writes the morning briefing and explains each recommendation. |
 
 **Out of scope:** customer accounts and online ordering (see Option B), real payment processing, tax, discounts, partial refunds, the POS offline queue, multiple timezones and currencies.
 
@@ -77,7 +77,7 @@ flowchart LR
   ORD --- ODB
   ANA --- XDB
 
-  LLM["Ollama (local LLM)<br/>on the host machine"]
+  LLM["Claude (Anthropic)<br/>via the Claude Agent SDK"]
   ANA -->|"S8 generate briefing / explanation"| LLM
 
   ORD -->|"S6 price lookup on cache miss"| CAT
@@ -113,7 +113,7 @@ Solid arrows are synchronous REST calls. Dotted arrows are asynchronous events. 
 | Messaging | Apache Kafka 4.x, **single broker in KRaft mode** (no ZooKeeper), one topic per event type, one consumer group per consuming service. Client: `confluent-kafka` | `kafka-ui` container to show topics and messages during the demo |
 | Scheduled jobs | APScheduler, in a dedicated `analytics-scheduler` process | The nightly jobs run in sequence in one Python function, so Celery isn't needed. HQ can also trigger any job on demand. |
 | Forecasting | pandas + statsmodels | |
-| LLM | **Ollama**, running on the host machine, called over its HTTP API (`/api/chat`) with structured JSON output. Default model `gemma4:12b`, overridable with `OLLAMA_MODEL` | The LLM only writes text about numbers the system already computed. `LLM_PROVIDER=fake` returns canned text for teammates without Ollama. |
+| LLM | **Claude** through the **Claude Agent SDK** (`claude-agent-sdk`), which runs the bundled Claude Code binary inside the Analytics containers, signed in with `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` (a Claude plan). It gets no tools and returns JSON matching a schema. Model `claude-opus-5-5`, overridable with `CLAUDE_MODEL`. `LLM_PROVIDER=ollama` uses a local Ollama instead (`/api/chat`, default `gemma4:12b`) | The LLM only writes text about numbers the system already computed. `LLM_PROVIDER=fake` returns the code template, for teammates without a token. |
 | Packaging | Docker Compose, **one monorepo** | One `docker compose up` runs everything. Each image installs `retail-common` from the repo with `pip install`. |
 
 **Shared library `retail-common`** (owned by member 2), used by every service:
@@ -622,7 +622,7 @@ erDiagram
     string branch_id UK "with briefing_date; ALL for the company briefing"
     date briefing_date UK
     uuid run_id FK "forecast run the numbers came from"
-    string model "e.g. gemma4:12b, or TEMPLATE"
+    string model "e.g. claude-opus-5-5, or TEMPLATE"
     string prompt_version "e.g. briefing-v1"
     jsonb input_json "exact numbers sent to the LLM"
     jsonb output_json "headline, highlights, risks, actions"
@@ -710,7 +710,7 @@ Read a row as "this service sends to that column".
 | **Order** | | S6 | E5, E6 | | E5, E6 |
 | **Analytics** | | | E8 | S7 | |
 
-S = synchronous REST, E = asynchronous event via Kafka. Scheduled jobs (J) run inside Analytics and are listed in [section 8](#8-data-pipeline-and-aggregation). Outside the five services, Analytics also calls the local LLM (Ollama) with **S8**.
+S = synchronous REST, E = asynchronous event via Kafka. Scheduled jobs (J) run inside Analytics and are listed in [section 8](#8-data-pipeline-and-aggregation). Outside the five services, Analytics also calls the LLM (Claude) with **S8**.
 
 ### 6.2 Synchronous calls
 
@@ -724,9 +724,9 @@ S = synchronous REST, E = asynchronous event via Kafka. Scheduled jobs (J) run i
 | S6 | Order → Catalog | `GET /prices/{sku}?branch_id=` → `{sku, name, barcode, amount, valid_from}`. Timeout 300 ms, then the sale line is rejected with "price unavailable". | Sale contains a SKU missing from `price_cache` |
 | S7 | Analytics → Order | `GET /internal/sales-summary?date=` → `[{branch_id, order_count, total_amount}]`. Detection only: on a mismatch, Analytics re-reads that day's events from Kafka itself (see J1). | Nightly reconciliation job J1, 00:15 |
 
-| S8 | Analytics → Ollama | `POST {OLLAMA_URL}/api/chat {model, messages:[system, user], format:<JSON schema>, stream:false, options:{temperature:0.2}}` → `{message:{content}}`, where `content` is JSON matching the schema. Briefing schema: `{headline, highlights:[], risks:[], actions:[]}`. Explanation: `{text}`. Timeout 60 s. | J7 `briefing` after the nightly pipeline, or a manager clicks "Why?" on a recommendation |
+| S8 | Analytics → Claude | Claude Agent SDK `query(prompt, ClaudeAgentOptions(model, system_prompt, tools=[], setting_sources=[], output_format={type: json_schema, schema}))` → the result's `structured_output`, JSON matching the schema. With `LLM_PROVIDER=ollama`: `POST {OLLAMA_URL}/api/chat {model, messages, format:<JSON schema>, stream:false, options:{temperature:0.2}}`. Briefing schema: `{headline, highlights:[], risks:[], actions:[]}`. Explanation: `{text}`. Timeout 60 s. | J7 `briefing` after the nightly pipeline, or a manager clicks "Why?" on a recommendation |
 
-All external requests carry `Authorization: Bearer <JWT>`. S6 and S7 are internal: they use a service token and are not routed by the gateway. S8 leaves the Docker network for the host machine (`http://host.docker.internal:11434` by default). Only aggregated numbers are sent, never customer or staff personal data.
+All external requests carry `Authorization: Bearer <JWT>`. S6 and S7 are internal: they use a service token and are not routed by the gateway. S8 leaves the machine: the SDK's binary calls Anthropic's API over the internet (with `LLM_PROVIDER=ollama`, only the host machine, at `http://host.docker.internal:11434`). Only aggregated numbers are sent, never customer or staff personal data.
 
 ### 6.3 Events
 
@@ -823,7 +823,7 @@ sequenceDiagram
   participant Q as Kafka
   participant I as Inventory
 
-  participant L as Ollama
+  participant L as Claude
   B->>A: 00:30 nightly pipeline: day_close (J2) → forecast_nightly (J3) → anomaly_check (J4) → replenishment_run (J5) → briefing (J7)
   A->>A: write demand_forecast, sales_anomaly, recommendation (PENDING)
   A->>L: J7: numbers per branch → briefing JSON (S8)
@@ -871,7 +871,7 @@ flowchart TB
   FC --> J4[J4 anomaly_check] --> AN[(sales_anomaly)]
   FC --> J5[J5 replenishment_run] --> REC[(recommendation)]
   DAILY & FC & REC --> J7[J7 briefing]
-  J7 <-->|S8| LLM[Ollama]
+  J7 <-->|S8| LLM[Claude]
   J7 --> BR[(ai_briefing)]
   ODB -.->|S7 sales-summary| J1[J1 reconcile]
   J1 -.->|"mismatch: re-read that day<br/>from Kafka by timestamp"| MQ
@@ -928,7 +928,7 @@ The nightly pipeline is one function, `run_nightly()`, that calls J2 → J3 → 
 | Company-wide | `scope=company`: the same tables summed over all branches, so it always matches the branch reports. |
 | When do forecasts run? | Nightly, in the same pipeline right after day close (starts 00:30), or on demand from the HQ "Run now" button. No retraining pipeline; the model is refit on each run. |
 | Where are predictions stored? | `demand_forecast` (keyed by run, branch, SKU and date, with low, mid and high values) and `forecast_run`. Recommendations go to `recommendation`. |
-| How do managers retrieve results? | Through the web app via the gateway (S5). A branch manager sees only the branches in their token; HQ sees all. A banner on the morning dashboard: "BR-04: 12 reorder suggestions, 2 sales alerts", and above it an AI briefing written by the local LLM from the night's numbers ([9.4](#94-llm-briefings-and-explanations)). CSV export for HQ. |
+| How do managers retrieve results? | Through the web app via the gateway (S5). A branch manager sees only the branches in their token; HQ sees all. A banner on the morning dashboard: "BR-04: 12 reorder suggestions, 2 sales alerts", and above it an AI briefing written by the LLM from the night's numbers ([9.4](#94-llm-briefings-and-explanations)). CSV export for HQ. |
 
 ### 9.2 Forecast method
 
@@ -965,15 +965,15 @@ Each recommendation stores a human-readable `reason`. Managers approve, edit or 
 | **Morning briefing** | J7, nightly or "Run now" | Per branch: yesterday's revenue, units and orders vs forecast and vs the same weekday last week; top 5 SKUs up and down; SKUs at stockout risk (days of cover < lead time); number of pending recommendations; open anomalies; latest WAPE | `{headline, highlights[3], risks[≤3], actions[≤3]}` | Card at the top of the branch dashboard; a company version on the HQ dashboard |
 | **"Why?" on a recommendation** | Pre-generated by J7 for every new `PENDING` recommendation; generated on click only if missing. Stored in `ai_explanation` | The recommendation's numbers: forecast demand over lead time, safety stock, on hand, on order, pack size, min order, supplier lead time | `{text}`: 2–3 plain sentences | Expandable row on the reorder suggestions screen |
 
-**Prompting.** The system prompt says: use only numbers from the input JSON, don't invent figures, be short, write in English. The input is passed as JSON. Each prompt has a `prompt_version` stored with its output, so wording changes can be compared. Temperature is 0.2 for stable wording.
+**Prompting.** The system prompt says: use only numbers from the input JSON, don't invent figures, be short, write in English. The input is passed as JSON. Each prompt has a `prompt_version` stored with its output, so wording changes can be compared. With Ollama, temperature is 0.2 for stable wording; the Agent SDK uses Claude's default.
 
 **Validation.** The reply must parse against the JSON schema. A light check also compares every number in the text with the numbers in `input_json`. If either check fails, J7 retries once. If it fails again, it stores a **template briefing** built in code, for example "Revenue $1,240 (−8% vs forecast). 3 SKUs at stockout risk. 12 reorder suggestions waiting.", with `status = FALLBACK`. The dashboard labels these, so a manager always knows whether the text came from the LLM.
 
-**Performance.** A 12B model can take a minute or more per call on a laptop without a GPU. Briefings are therefore always **generated ahead of time**, and a page only reads `ai_briefing`. "Why?" explanations are generated by J7 too, so clicking the button is instant. To keep the run short, J7 explains at most 20 recommendations per branch, largest quantity first; any others are generated on click. Before the demo, run `POST /jobs/briefing/run` so everything is ready.
+**Performance.** Claude takes about 7 s per explanation and 9–20 s per briefing (measured Nov 29: 6 briefings and 35 explanations in 334 s). A local 12B model can take a minute or more per call on a laptop without a GPU. Either way, briefings are **generated ahead of time**, and a page only reads `ai_briefing`. "Why?" explanations are generated by J7 too, so clicking the button is instant. To keep the run short, J7 explains at most 20 recommendations per branch, largest quantity first; any others are generated on click. Before the demo, run `POST /jobs/briefing/run` so everything is ready.
 
-**Model choice.** The default is `gemma4:12b`, which is already installed on the demo laptop. Teammates with less RAM or no GPU can use a smaller model such as `llama3.2:3b`. The model is set with `OLLAMA_MODEL`, and the model name is stored with every output.
+**Model choice.** The default is `claude-opus-5-5` (`CLAUDE_MODEL`); `claude-sonnet-5-5` is faster if J7 runs long. With Ollama, `OLLAMA_MODEL` picks the model, such as `gemma4:12b`. The model name is stored with every output and shown on the card.
 
-**Optional extension: "Ask your data"** (not in the build plan). A chat box where a manager asks a question, and the LLM picks one of the existing report endpoints with parameters through Ollama tool calling. It would never write SQL. Only if time allows.
+**Optional extension: "Ask your data"** (not in the build plan). A chat box where a manager asks a question, and the LLM picks one of the existing report endpoints with parameters through tool calling. It would never write SQL. Only if time allows.
 
 ---
 
@@ -1009,7 +1009,7 @@ A sale must answer the cashier immediately. Updating stock and reports a few sec
 | **Catalog** | POS sales continue from `product_cache` and `price_cache`. Only a SKU never seen before fails ("price unavailable"). HQ cannot edit products. | Nothing to replay; Catalog publishes from its outbox when back. |
 | **Analytics** | Tills and stock unaffected. Dashboards, forecasts and suggestions unavailable. | Events stay in Kafka. On restart the `analytics` consumer group catches up from its committed offset, marks days dirty, and the next J2 fixes the rollups. |
 | **Forecast job fails** | J3 retries 3 times. If it still fails, J5 uses the previous run if it is at most 2 days old. Otherwise it uses a fallback rule (28-day average demand) and labels suggestions "fallback". | The failed run is marked `FAILED`, visible on the HQ dashboard. |
-| **Ollama (LLM)** | Briefing cards show the template text, labelled "Automatic summary". "Why?" shows the recommendation's `reason` field. Reports, forecasts, recommendations and approvals are unaffected, because J7 runs last and nothing depends on it. | Run `POST /jobs/briefing/run` once Ollama is back. |
+| **LLM (Claude or Ollama)** | Briefing cards show the template text, labelled "Automatic summary". "Why?" shows the recommendation's `reason` field. Reports, forecasts, recommendations and approvals are unaffected, because J7 runs last and nothing depends on it. | Run `POST /jobs/briefing/run` once the LLM is back. |
 | **LLM returns bad JSON or wrong numbers** | Schema or number check fails → one retry → template briefing, `status = FALLBACK`. | Look at `input_json` and `output_json` in `ai_briefing`, adjust the prompt, and bump `prompt_version`. |
 | **Admin** | New logins fail. Already logged-in users keep working until their token expires, because services verify tokens with a cached public key. | None needed. |
 | **Kafka** | Business writes continue. Events pile up in each service's `outbox`. Stock and reports stop updating. | The relay retries and publishes in order when the broker is back; consumers resume from their committed offsets. |
@@ -1047,7 +1047,7 @@ A sale must answer the cashier immediately. Updating stock and reports a few sec
   - PostgreSQL instead of ClickHouse: fine at this scale; the star schema can move to a columnar store later unchanged.
   - Merged Admin and Analytics services: fewer moving parts, at the cost of coarser deployment. The internal module boundaries match the full design, so splitting later is mechanical.
   - Statistical forecast instead of ML: less accurate on complex patterns, but explainable and needs no training pipeline.
-  - Local LLM (Ollama) instead of a cloud API: free, works offline, and no business data leaves the machine. In return it is slower and less capable than a hosted model. That is acceptable because it only writes short summaries, ahead of time, from numbers we already computed. Keeping the LLM out of every decision path means a wrong or missing answer can't corrupt data.
+  - A hosted LLM (Claude through the Agent SDK) instead of a local one: better text, about 7 s per answer on any laptop, and no GPU or model download. In return, aggregated business numbers leave the machine (no personal data), it needs internet and a Claude plan, and the token is personal: Anthropic does not allow a product others use to run on claude.ai logins, so a shared deployment would use an API key. Ollama stays as `LLM_PROVIDER=ollama` for an offline run where no data leaves the machine. Either is acceptable because the LLM only writes short summaries, ahead of time, from numbers we already computed. Keeping the LLM out of every decision path means a wrong or missing answer can't corrupt data.
 
 ---
 
@@ -1067,7 +1067,7 @@ A sale must answer the cashier immediately. Updating stock and reports a few sec
 | `kafka-init` | Runs once: creates every topic in [6.4](#64-kafka-topics-and-consumer-groups) with its key, partitions and cleanup policy, then exits. Services wait for it to finish. | — |
 | `kafka-ui` | Web UI for topics, messages, consumer-group lag and DLQs | 8081 (dev and demo) |
 
-**Ollama is not in Compose.** It runs on the host machine (installed natively, so it can use the GPU if there is one). Analytics reaches it at `OLLAMA_URL`, default `http://host.docker.internal:11434`. The demo laptop already has `gemma4:12b`; check it with `ollama list` before the demo. Teammates without Ollama set `LLM_PROVIDER=fake`.
+**The LLM is not a Compose service.** The Claude Agent SDK and its Claude Code binary are installed in the Analytics image; Analytics, its worker and its scheduler get `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_MODEL` from `.env`. Before the demo, check that a briefing card says "Written by claude-opus-5-5". Teammates without a token set `LLM_PROVIDER=fake`. With `LLM_PROVIDER=ollama`, Ollama runs natively on the host machine and Analytics reaches it at `OLLAMA_URL` (default `http://host.docker.internal:11434`).
 
 **Seed data** (`docker compose run --rm seed`), in two parts:
 
@@ -1089,7 +1089,7 @@ Observability (minimum): each request gets an `X-Request-ID` at the gateway, whi
 | **M1** | Front end: all three role areas, auth handling, charts |
 | **M2** | `retail-common` library (JWT, outbox relay, Kafka consumer, DLQ), gateway, Docker Compose, Kafka topics (`kafka-init`), **Admin** and **Catalog** services, reference seed data |
 | **M3** | **Order** and **Inventory** services and the events between them |
-| **M4** | **Analytics**: consumer, star schema, jobs J1–J7 and the scheduler, forecast and reorder logic, history generator and bulk loader, Ollama client and prompts. M1 builds the briefing card and the "Why?" button. |
+| **M4** | **Analytics**: consumer, star schema, jobs J1–J7 and the scheduler, forecast and reorder logic, history generator and bulk loader, LLM client and prompts. M1 builds the briefing card and the "Why?" button. |
 
 **Build order** (each step is demoable):
 
@@ -1098,7 +1098,7 @@ Observability (minimum): each request gets an `X-Request-ID` at the gateway, whi
 3. **Selling.** POS screen → Order → `order.completed` → Inventory deducts stock. Refunds.
 4. **Stock operations.** Adjustments, ad hoc receipts, stock screens.
 5. **Reporting.** Facts, J2 and J6, daily, monthly, comparison and company dashboards. History generator and bulk loader.
-6. **AI.** J3 forecast, J5 recommendations, approval → E8 → purchase order → receipt. "Run now" job endpoints. Then J7 LLM briefing and "Why?" explanations (fake provider first, then Ollama).
+6. **AI.** J3 forecast, J5 recommendations, approval → E8 → purchase order → receipt. "Run now" job endpoints. Then J7 LLM briefing and "Why?" explanations (fake provider first, then Ollama, then Claude by default).
 7. **Hardening.** J1 reconciliation, failure demos (stop Inventory during a sale, then restart it), README and presentation.
 
 Steps 2–4 and 5 can run in parallel once step 1 is done, because M4 can work from generated events before Order is finished.
@@ -1110,7 +1110,7 @@ The deadline is **4 December 2026**. Everything in this document stays as the de
 | Priority | Items |
 |---|---|
 | **Must work live** | Login with role-based menus · POS sale and whole-order refund · stock deducted through `order.completed` · stock screen with movement history · daily, monthly, cross-branch and company reports · forecast vs actual chart · reorder suggestion → approve → purchase order → goods receipt · J1 reconciliation · "Run now" job buttons · failure demo: stop Inventory, sell, restart, stock catches up (consumer lag visible in `kafka-ui`) · cross-database access refused by Postgres |
-| **Build next, once the must-work items run (about Nov 30)** | J7 LLM morning briefing card (branch and company) · "Why?" explanation on recommendations · template fallback when Ollama is stopped (show this live as a failure demo) |
+| **Build next, once the must-work items run (about Nov 30)** | J7 LLM morning briefing card (branch and company) · "Why?" explanation on recommendations · template fallback when the LLM is unavailable (show this live as a failure demo: blank the Claude token) |
 | **Seeded, minimal or no UI** | Suppliers and supplier terms, stock policies, most user and branch admin (only a branch list and a create form) |
 | **Deferred: in the design, built only if time allows** | Inter-branch transfers and TRANSFER recommendations · J4 anomaly check and the sales alerts screen · CSV export · switching between several roles · holiday multiplier and the region-average forecast fallback · "Ask your data" LLM chat |
 
@@ -1144,4 +1144,4 @@ Review of 2026-11-22. All changes are already applied in the sections above.
 | 7 | **DLQ simplified** to 3 attempts, then `<topic>.dlq` | Kafka has no built-in dead-letter queue. A simple rule written once in `retail-common` is enough. |
 | 8 | **Mantine + TanStack Query** added to the front end; **public key from an env var** instead of JWKS; **one monorepo** | Saves time with no architectural cost. |
 | 9 | **Demo priority and timeline** (13.2, 13.3) | 12 days remain, and nothing is built yet. |
-| 10 | **LLM insights via local Ollama** (added after the review): J7 briefing, "Why?" explanations, S8, `ai_briefing` and `ai_explanation` tables, template fallback | Adds a visible generative-AI feature to Task 5. The LLM only narrates computed numbers, so it can't corrupt data, and it is never on a critical path. |
+| 10 | **LLM insights via Claude** (added after the review; first built on local Ollama, which remains an option): J7 briefing, "Why?" explanations, S8, `ai_briefing` and `ai_explanation` tables, template fallback | Adds a visible generative-AI feature to Task 5. The LLM only narrates computed numbers, so it can't corrupt data, and it is never on a critical path. |

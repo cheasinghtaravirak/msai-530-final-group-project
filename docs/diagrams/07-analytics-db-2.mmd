@@ -1,0 +1,67 @@
+erDiagram
+  FORECAST_RUN ||--|{ DEMAND_FORECAST : produces
+  FORECAST_RUN ||--o{ SALES_ANOMALY : flags
+  FORECAST_RUN ||--o{ RECOMMENDATION : "basis for"
+  RECOMMENDATION ||--o| DECISION : "decided by"
+  FORECAST_RUN {
+    uuid run_id PK
+    string method "WEEKDAY_AVG, HOLT_WINTERS, FALLBACK"
+    date data_cutoff
+    int horizon_days "14"
+    string status "RUNNING, DONE, FAILED"
+    decimal wape "error of the previous run"
+    timestamp finished_at
+  }
+  DEMAND_FORECAST {
+    uuid run_id PK
+    string branch_id PK
+    string sku PK
+    date target_date PK
+    decimal units_low
+    decimal units_mid
+    decimal units_high
+  }
+  SALES_ANOMALY {
+    uuid anomaly_id PK
+    string branch_id
+    string sku
+    date sale_date
+    uuid run_id FK
+    int actual_units
+    decimal expected_low
+    int days_below
+    string status "OPEN, CHECKED, DISMISSED"
+  }
+  STOCK_POLICY {
+    string branch_id PK
+    uuid category_id PK
+    decimal service_level "0.95"
+    int review_days "1"
+  }
+  SUPPLIER_TERMS {
+    string sku PK "copy of supplier_terms.changed, preferred only"
+    uuid supplier_id
+    int lead_time_days
+    int pack_size
+    int min_order_qty
+  }
+  RECOMMENDATION {
+    uuid recommendation_id PK
+    uuid run_id FK
+    string branch_id
+    string sku
+    string type "REORDER, TRANSFER"
+    int suggested_qty
+    uuid supplier_id "REORDER only"
+    string source_branch_id "TRANSFER only"
+    string reason "e.g. 14d demand 42, on hand 6, on order 0"
+    string status "PENDING, APPROVED, EDITED, REJECTED, EXPIRED"
+  }
+  DECISION {
+    uuid recommendation_id PK
+    uuid decided_by "ID ref to Admin"
+    int final_qty
+    string outcome "APPROVED, EDITED, REJECTED"
+    string note
+    timestamp decided_at
+  }

@@ -1,0 +1,45 @@
+erDiagram
+  CATEGORY |o--o{ CATEGORY : contains
+  CATEGORY ||--o{ PRODUCT : groups
+  PRODUCT ||--|{ SKU : "sold as"
+  SKU ||--o{ PRICE : "priced by"
+  SUPPLIER ||--o{ SUPPLIER_SKU : supplies
+  SKU ||--o{ SUPPLIER_SKU : "supplied by"
+  CATEGORY {
+    uuid category_id PK
+    uuid parent_id FK
+    string name
+  }
+  PRODUCT {
+    uuid product_id PK
+    uuid category_id FK
+    string name
+    string brand
+    string status "ACTIVE, DISCONTINUED"
+  }
+  SKU {
+    string sku PK "COKE-330"
+    uuid product_id FK
+    string barcode UK
+    string unit "EA, KG"
+    int pack_size
+  }
+  PRICE {
+    string sku PK
+    string branch_scope PK "branch_id or ALL"
+    date valid_from PK
+    decimal amount
+  }
+  SUPPLIER {
+    uuid supplier_id PK
+    string name
+    string contact_email
+    int lead_time_days
+  }
+  SUPPLIER_SKU {
+    uuid supplier_id PK
+    string sku PK
+    decimal unit_cost
+    int min_order_qty
+    bool is_preferred "exactly one per sku"
+  }

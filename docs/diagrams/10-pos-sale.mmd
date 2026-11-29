@@ -1,0 +1,25 @@
+sequenceDiagram
+  autonumber
+  participant P as Cashier screen
+  participant G as Gateway
+  participant O as Order
+  participant C as Catalog
+  participant Q as Kafka
+  participant I as Inventory
+  participant A as Analytics
+
+  P->>G: GET /pos/items?barcode=... (S4)
+  G->>O: lookup in product_cache + price_cache
+  O-->>P: sku, name, unit_price
+  P->>G: POST /orders {order_id, lines, payments} (S4)
+  G->>O: create order
+  opt price missing from price_cache
+    O->>C: GET /prices/{sku}?branch_id= (S6, 300 ms)
+  end
+  O->>O: save order COMPLETED + outbox row (one transaction)
+  O-->>P: 201 receipt
+  O-)Q: order.completed (E5)
+  Q-)I: deduct each line, write movement
+  I-)Q: stock.adjusted (E7)
+  Q-)A: fact_sales_line SALE rows, mark day dirty
+  Q-)A: update stock_current

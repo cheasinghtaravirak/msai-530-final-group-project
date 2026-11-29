@@ -1,0 +1,31 @@
+flowchart TB
+  subgraph OLTP[Operational services]
+    ODB[(order_db)]
+    IDB[(inventory_db)]
+    CDB[(catalog_db)]
+    ADB[(admin_db)]
+  end
+  ODB & IDB & CDB & ADB -->|outbox relay| MQ{{"Kafka topics<br/>(retained log)"}}
+  MQ -->|"consumer group analytics, seconds"| CON[Analytics consumer]
+  CON --> FACT[(fact_sales_line)]
+  CON --> DIM[(dim_branch, dim_product)]
+  CON --> SC[(stock_current)]
+  CON --> DD[(dirty_day)]
+
+  FACT -->|live query| TODAY[Today so far]
+  DD --> J2[J2 day_close]
+  FACT --> J2
+  SC --> J2
+  J2 --> DAILY[(agg_sales_daily)]
+  J2 --> FSD[(fact_stock_daily)]
+  DAILY --> J6[J6 month_close]
+  J6 --> MONTH[(agg_sales_monthly)]
+  DAILY --> J3[J3 forecast_nightly]
+  J3 --> FC[(demand_forecast)]
+  FC --> J4[J4 anomaly_check] --> AN[(sales_anomaly)]
+  FC --> J5[J5 replenishment_run] --> REC[(recommendation)]
+  DAILY & FC & REC --> J7[J7 briefing]
+  J7 <-->|S8| LLM[Claude]
+  J7 --> BR[(ai_briefing)]
+  ODB -.->|S7 sales-summary| J1[J1 reconcile]
+  J1 -.->|"mismatch: re-read that day<br/>from Kafka by timestamp"| MQ
