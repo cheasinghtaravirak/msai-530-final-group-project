@@ -86,7 +86,7 @@ Fill in names on day 1.
 | Port | What |
 |---|---|
 | 8080 | Gateway (web app + APIs). The only port used in the demo. |
-| 8081 | `kafka-ui` |
+| 8081 (`KAFKA_UI_PORT`) | `kafka-ui` |
 | 5173 | Vite dev server (front-end development) |
 | 5432 | PostgreSQL (dev debugging) |
 | 9094 | Kafka, for scripts run on the host (`localhost:9094`) |

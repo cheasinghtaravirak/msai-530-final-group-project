@@ -24,7 +24,7 @@ docker compose run --rm seed       # demo data: about 5 minutes, safe to run aga
 | http://localhost:8080 | Web app and APIs (`/api/<service>/...`) |
 | http://localhost:8081 | Kafka UI: topics, messages, consumer lag, DLQs |
 
-Port 8080 taken? Set `GATEWAY_PORT=8090` in `.env` and use http://localhost:8090.
+Port 8080 taken? Set `GATEWAY_PORT=8090` in `.env` and use http://localhost:8090. Port 8081 taken (an Expo or Metro dev server uses it)? Set `KAFKA_UI_PORT=8082` and use http://localhost:8082 for Kafka UI.
 
 **LLM.** Briefings and "Why?" explanations use Claude through the Claude Agent SDK, billed to your Claude plan (Pro, Max, Ultra, Team or Enterprise). Run `claude setup-token`, put the token in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, and run `docker compose up -d` again. The model is `CLAUDE_MODEL` (default `claude-opus-5-5`). The token is personal: use it only on your own machine. Without one, set `LLM_PROVIDER=fake`: the text then comes from the code template, checked the same way. `LLM_PROVIDER=ollama` still works with Ollama on the host.
 
