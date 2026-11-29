@@ -9,7 +9,7 @@ from reporting import rollups, views
 from reporting.models import AggSalesDaily, AggSalesMonthly, DirtyDay, FactSalesLine, FactStockDaily, StockCurrent
 from rest_framework.test import APIClient
 
-from retail_common.auth import BRANCH_MANAGER, CASHIER, TokenUser
+from retail_common.auth import BRANCH_MANAGER, CASHIER, HQ_ADMIN, TokenUser
 from retail_common.consumer import apply_event
 from retail_common.events import build_envelope
 
@@ -182,15 +182,51 @@ def test_today_has_a_row_of_zeros_before_the_first_sale():
     assert [(r["revenue"], r["units"], r["orders"], r["avg_basket"]) for r in rows] == [("0.00", 0, 0, "0.00")]
 
 
-def test_daily_report_is_branch_scoped_and_phase_3_only():
+def test_sales_report_is_branch_scoped_and_checks_its_range():
     manager = client_for(BRANCH_MANAGER)
 
     assert manager.get("/reports/sales", {"branch_id": OTHER_BRANCH, "grain": "day"}).status_code == 403
     assert client_for(CASHIER).get("/reports/sales", {"branch_id": BRANCH, "grain": "day"}).status_code == 403
-    month = manager.get("/reports/sales", {"branch_id": BRANCH, "grain": "month"})
-    assert (month.status_code, month.json()["error"]["code"]) == (400, "VALIDATION_ERROR")
-    too_long = manager.get("/reports/sales", {"branch_id": BRANCH, "grain": "day", "from": "2025-01-01"})
-    assert too_long.status_code == 400
+    assert manager.get("/reports/sales", {"scope": "company", "grain": "day"}).status_code == 403
+    for bad in (
+        {"grain": "day", "from": "2025-01-01"},  # more than 366 days
+        {"grain": "day", "from": "2026-03"},
+        {"grain": "month", "from": "2026-03-01"},
+        {"grain": "month", "from": "2024-01", "to": "2026-03"},  # more than 24 months
+        {"grain": "month", "from": "2026-04", "to": "2026-03"},
+    ):
+        response = manager.get("/reports/sales", {"branch_id": BRANCH} | bad)
+        assert (response.status_code, response.json()["error"]["code"]) == (400, "VALIDATION_ERROR"), bad
+
+
+def test_company_and_month_reports_sum_the_branches(monkeypatch):
+    monkeypatch.setattr(views.timezone, "localdate", lambda: TODAY)
+    apply_event(completed(TODAY))  # BR-9901: 2 orders, $6.40
+    apply_event(completed(TODAY, lines=((COLA, 1, "1.50"),)))
+    other = completed(TODAY, lines=((BREAD, 4, "6.00"),))
+    other["payload"]["branch_id"] = OTHER_BRANCH  # BR-9902: 1 order, $6.00
+    apply_event(other)
+    for branch, revenue, orders in ((BRANCH, "120.00", 30), (OTHER_BRANCH, "80.00", 10)):
+        AggSalesMonthly.objects.create(
+            branch_id=branch, month="2026-02", revenue=revenue, units=50, orders=orders, avg_basket="1", status="FINAL"
+        )
+    AggSalesMonthly.objects.create(
+        branch_id=BRANCH, month="2026-01", revenue="10.00", units=5, orders=2, avg_basket="5", status="PROVISIONAL"
+    )
+    hq = client_for(HQ_ADMIN, None)
+
+    today = hq.get("/reports/sales", {"scope": "company", "grain": "day"}).json()["results"]
+    months = hq.get("/reports/sales", {"scope": "company", "grain": "month", "from": "2026-01"}).json()["results"]
+    branch_months = hq.get("/reports/sales", {"branch_id": OTHER_BRANCH, "grain": "month", "from": "2026-01"})
+
+    assert [(r["branch_id"], r["revenue"], r["units"], r["orders"], r["avg_basket"]) for r in today] == [
+        ("ALL", "12.40", 8, 3, "4.13")
+    ]
+    assert [(r["period"], r["branch_id"], r["revenue"], r["orders"], r["avg_basket"], r["status"]) for r in months] == [
+        ("2026-02", "ALL", "200.00", 40, "5.00", "FINAL"),
+        ("2026-01", "ALL", "10.00", 2, "5.00", "PROVISIONAL"),
+    ]  # 2026-03 has no closed days yet, so no row
+    assert [(r["period"], r["revenue"]) for r in branch_months.json()["results"]] == [("2026-02", "80.00")]
 
 
 def test_recomputes_of_one_branch_day_take_turns():
