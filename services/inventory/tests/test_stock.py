@@ -200,11 +200,11 @@ def test_ad_hoc_receipt_writes_one_receipt_movement_per_line(manager):
     assert (on_hand(COLA), on_hand(BREAD)) == (48, 6)
 
 
-def test_receipt_refuses_a_po_and_repeated_skus(manager):
+def test_receipt_refuses_an_unknown_po_and_repeated_skus(manager):
     po = receipt_body(po_id=str(uuid.uuid4()))
     twice = receipt_body(lines=[{"sku": COLA, "qty": 1}, {"sku": COLA, "qty": 2}])
 
-    assert manager.post("/receipts", po, format="json").json()["error"]["code"] == "VALIDATION_ERROR"
+    assert manager.post("/receipts", po, format="json").json()["error"]["code"] == "NOT_FOUND"
     assert manager.post("/receipts", twice, format="json").status_code == 400
     assert not StockMovement.objects.filter(branch_id=BRANCH).exists()
 

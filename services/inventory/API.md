@@ -92,8 +92,9 @@ The ledger for one SKU at one branch, newest first, paginated:
 
 - `receipt_id` is a UUID the client generates once per receipt and sends again on every retry. A second POST with the same `receipt_id` writes nothing and returns 200 with the stored receipt, so a retry never receives the goods twice. The same `receipt_id` at another branch returns 409 `RECEIPT_ID_CONFLICT`.
 
-- `po_id` is `null` or absent for an ad hoc receipt (Phase 3). Until Phase 4, a receipt against a PO returns 400 `VALIDATION_ERROR`.
-- Against a PO (Phase 4), a receipt may be partial or full. Each line raises `qty_received` on the PO line, raises `on_hand` and lowers `on_order`. The PO becomes `PARTIAL`, or `RECEIVED` when every line is fully received.
+- `po_id` is `null` or absent for an ad hoc receipt.
+- Against a PO, a receipt may be partial or full. Each line raises `qty_received` on the PO line, raises `on_hand` and lowers `on_order` (never below 0), in one `stock.adjusted` per line. The PO becomes `PARTIAL`, or `RECEIVED` when every line is fully received.
+- Against a PO: an unknown PO or another branch's PO returns 404 `NOT_FOUND`. A `RECEIVED` or `CANCELLED` PO returns 409 `PO_CLOSED`. A SKU that is not on the PO, or more than is left to receive, returns 400 `VALIDATION_ERROR` with `details` keyed by SKU. Nothing is written in those cases.
 - Writes one `RECEIPT` movement per line. A SKU may appear on one line only. `received_by` comes from the token.
 
 Returns 201:
@@ -105,7 +106,7 @@ Returns 201:
 
 ## GET /purchase-orders
 
-`?branch_id=BR-04&status=OPEN` lists POs, newest first, paginated. `status` is `OPEN`, `PARTIAL`, `RECEIVED` or `CANCELLED`.
+`?branch_id=BR-04&status=OPEN` lists POs, newest first, paginated. `status` is `OPEN`, `PARTIAL`, `RECEIVED` or `CANCELLED`; omit it for all. Without `branch_id`, it lists every branch the manager runs. Each line carries the product `name` (empty for a SKU Inventory hasn't seen).
 
 ```json
 {
@@ -117,7 +118,7 @@ Returns 201:
       "recommendation_id": "…",
       "status": "OPEN",
       "created_at": "2026-11-27T00:41:10+07:00",
-      "lines": [{"sku": "COKE-330", "qty_ordered": 48, "qty_received": 0}]
+      "lines": [{"sku": "COKE-330", "name": "Coca-Cola 330 ml", "qty_ordered": 48, "qty_received": 0}]
     }
   ],
   "count": 1
@@ -136,5 +137,5 @@ Returns 201:
 | `product.upserted` (E2) | consumes | 2 (built) | Upsert `sku_ref`. `active` is `status == "ACTIVE"`. |
 | `order.completed` (E5) | consumes | 3 | One `SALE` movement per line (`-qty`) |
 | `order.refunded` (E6) | consumes | 3 | One `REFUND` movement per line (`+qty`) |
-| `replenishment.approved` (E8) | consumes | 4 (REORDER), deferred (TRANSFER) | REORDER: create a PO and raise `on_order`. TRANSFER: create a transfer in `REQUESTED`. A repeat is blocked by `UNIQUE recommendation_id`. |
+| `replenishment.approved` (E8) | consumes | 4 (REORDER, built), deferred (TRANSFER) | REORDER: create a PO with one line and raise `on_order`, publishing `stock.adjusted` with `qty_delta` 0 and `reason` `PURCHASE_ORDER` (no movement is written). TRANSFER is logged and skipped. A repeat is skipped by `recommendation_id`, which is also `UNIQUE`. |
 | `stock.adjusted` (E7) | publishes | 3 | After every stock change. Payload in design doc §6.3. |

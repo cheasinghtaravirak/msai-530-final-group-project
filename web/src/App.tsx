@@ -6,6 +6,7 @@ import { RequireRole } from "./auth/RequireRole";
 import { homePath } from "./auth/roles";
 import { BranchDashboard } from "./features/branch/BranchDashboard";
 import { ForecastPage } from "./features/branch/ForecastPage";
+import { PurchaseOrdersPage } from "./features/branch/PurchaseOrdersPage";
 import { ReorderPage } from "./features/branch/ReorderPage";
 import { StockPage } from "./features/branch/StockPage";
 import { BranchesPage } from "./features/hq/BranchesPage";
@@ -88,6 +89,14 @@ export function App() {
           element={
             <RequireRole roles={["BRANCH_MANAGER"]}>
               <ReorderPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="branch/purchase-orders"
+          element={
+            <RequireRole roles={["BRANCH_MANAGER"]}>
+              <PurchaseOrdersPage />
             </RequireRole>
           }
         />
