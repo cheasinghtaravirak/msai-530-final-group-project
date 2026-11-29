@@ -82,6 +82,32 @@ def test_ollama_provider_asks_for_json_with_the_schema(monkeypatch):
     assert sent["body"]["model"] == "gemma4:12b" and '"x": 1' in sent["body"]["messages"][1]["content"]
 
 
+def test_claude_provider_asks_for_the_schema_with_no_tools(monkeypatch):
+    sent, replies = {}, []
+
+    async def fake_query(prompt, options):
+        sent.update(prompt=prompt, options=options)
+        yield replies.pop(0)
+
+    def result(**kw):
+        return llm.ResultMessage(
+            subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id="s", **kw
+        )
+
+    monkeypatch.setattr(llm, "query", fake_query)
+    claude = llm.ClaudeProvider("claude-opus-5-5")
+
+    replies.append(result(structured_output={"text": "ok"}))
+    assert claude.reply(EXPLAIN, {"x": 1}) == {"text": "ok"}
+    options = sent["options"]
+    assert (options.model, options.tools, options.setting_sources) == ("claude-opus-5-5", [], [])
+    assert options.output_format == {"type": "json_schema", "schema": EXPLAIN.schema} and '"x": 1' in sent["prompt"]
+
+    replies.append(result(result="Not logged in"))  # no structured output: generate() retries, then the template
+    with pytest.raises(ValueError, match="Not logged in"):
+        claude.reply(EXPLAIN, {"x": 1})
+
+
 def sales(day, sku, units, price="1.50"):
     AggSalesDaily.objects.create(
         branch_id=BRANCH, sku=sku, sale_date=day, units=units, revenue=Decimal(price) * units, order_count=units

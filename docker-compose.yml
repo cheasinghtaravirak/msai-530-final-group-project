@@ -207,7 +207,9 @@ services:
       SERVICE_NAME: analytics
       DATABASE_URL: postgres://analytics_svc:${ANALYTICS_DB_PASSWORD:-analytics}@postgres:5432/analytics_db
       ORDER_URL: http://order:8000
-      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # from `claude setup-token`
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:12b}
     extra_hosts: ["host.docker.internal:host-gateway"]

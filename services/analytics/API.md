@@ -190,7 +190,7 @@ Returns the stored "Why?" explanation. J7 pre-generates them for the 20 largest 
 
 ```json
 {"recommendation_id": "c0a1…", "text": "BR-04 is expected to sell about 42 cans over the next 14 days…",
- "status": "OK", "model": "gemma4:12b", "created_at": "2026-11-28T00:41:55+07:00"}
+ "status": "OK", "model": "claude-opus-5-5", "created_at": "2026-11-28T00:41:55+07:00"}
 ```
 
 ## Briefings
@@ -202,7 +202,7 @@ The morning briefing for a branch, or for the company with `branch_id=ALL` (HQ o
 ```json
 {
   "briefing_id": "e19c…", "branch_id": "BR-04", "briefing_date": "2026-11-28",
-  "status": "OK", "model": "gemma4:12b", "prompt_version": "briefing-v1",
+  "status": "OK", "model": "claude-opus-5-5", "prompt_version": "briefing-v1",
   "output": {"headline": "…", "highlights": ["…", "…", "…"], "risks": ["…"], "actions": ["…"]},
   "created_at": "2026-11-28T00:42:30+07:00"
 }
