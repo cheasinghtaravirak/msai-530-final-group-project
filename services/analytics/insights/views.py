@@ -91,7 +91,7 @@ class AnalystView(APIView):
     """POST /analyst/ask: a free-text question answered from the analytics tables the user may see.
 
     The reply is NDJSON, one event per line: {"type": "step", "tool"} as each tool starts, then one
-    {"type": "answer", ...} or {"type": "error", "message"}.
+    {"type": "answer", ..., "charts"} or {"type": "error", "message"}.
     """
 
     permission_classes = [HasRole(*ROLES)]
@@ -119,6 +119,7 @@ class AnalystView(APIView):
                         "model": answer.model,
                         "latency_ms": answer.latency_ms,
                         "tools_used": answer.tools_used,
+                        "charts": answer.charts,
                     }
                 )
             except Exception:

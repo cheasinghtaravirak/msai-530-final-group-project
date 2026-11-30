@@ -115,6 +115,23 @@ export interface AnalystAnswer {
   model: string;
   latency_ms: number;
   tools_used: string[];
+  charts: ChartSpec[];
+}
+
+export type ChartKind = "bar" | "horizontal_bar" | "stacked_bar" | "line" | "area" | "pie" | "scatter";
+export type ChartUnit = "money" | "units" | "percent" | "count";
+
+/** A chart the analyst drew. The server checked its shape and every number in it. Scatter uses only
+ * points; every other kind uses categories and series, each series holding one value per category. */
+export interface ChartSpec {
+  kind: ChartKind;
+  title: string;
+  unit: ChartUnit | null;
+  x_label: string | null;
+  y_label: string | null;
+  categories: string[];
+  series: { name: string; values: number[] }[];
+  points: { x: number; y: number; label: string | null }[];
 }
 
 /** One line of the NDJSON reply from POST /analytics/analyst/ask. */

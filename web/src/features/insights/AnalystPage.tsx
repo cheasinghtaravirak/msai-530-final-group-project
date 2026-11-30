@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, apiStream } from "../../api/client";
 import type { AnalystAnswer, AnalystEvent } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
+import { AnalystChart } from "./AnalystChart";
 
 type Turn =
   | { id: string; question: string; phase: "thinking"; steps: string[] }
@@ -21,6 +22,9 @@ const TOOL_LABEL: Record<string, { step: string; checked: string | null }> = {
   reorders: { step: "Reviewing reorder suggestions", checked: "reorder suggestions" },
   forecast: { step: "Reading the forecast", checked: "the forecast" },
   calculate: { step: "Calculating", checked: null },
+  show_chart: { step: "Drawing a chart", checked: null },
+  histogram: { step: "Drawing a distribution", checked: null },
+  describe: { step: "Summarising the numbers", checked: null },
 };
 
 const SUGGESTIONS = [
@@ -55,7 +59,11 @@ function greeting(fullName: string | undefined): string {
 function loadTurns(key: string): Turn[] {
   try {
     const saved = JSON.parse(sessionStorage.getItem(key) ?? "[]") as Turn[];
-    return Array.isArray(saved) ? saved.filter((t) => t.phase !== "thinking") : [];
+    if (!Array.isArray(saved)) return [];
+    // Turns saved before charts existed have no charts field.
+    return saved
+      .filter((t) => t.phase !== "thinking")
+      .map((t) => (t.phase === "answered" ? { ...t, answer: { ...t.answer, charts: t.answer.charts ?? [] } } : t));
   } catch {
     return [];
   }
@@ -311,6 +319,9 @@ function AnswerView({ answer }: { answer: AnalystAnswer }) {
           ),
         )}
       </div>
+      {answer.charts.map((chart, i) => (
+        <AnalystChart key={i} spec={chart} />
+      ))}
       <div className="analyst-meta">
         <CopyButton value={answer.answer} timeout={1500}>
           {({ copied, copy }) => (
