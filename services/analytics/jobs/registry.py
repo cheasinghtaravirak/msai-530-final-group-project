@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable
 
 from django.utils import timezone
+from forecasting.anomalies import run_anomaly_check
 from forecasting.job import run_forecast
 from insights.briefing import run_briefing
 from replenishment.job import run_replenishment
@@ -29,6 +30,10 @@ def forecast() -> str:  # J3
     return run_forecast(timezone.localdate())
 
 
+def anomaly_check() -> str:  # J4
+    return run_anomaly_check(timezone.localdate())
+
+
 def replenishment() -> str:  # J5
     return run_replenishment(timezone.localdate())
 
@@ -37,20 +42,21 @@ def briefing() -> str:  # J7, LLM
     return run_briefing(timezone.localdate())
 
 
-NIGHTLY_STEPS: list[tuple[str, Callable[[], str]]] = [
-    ("day_close", day_close),
-    ("forecast", forecast),
-    ("replenishment", replenishment),
-    ("briefing", briefing),  # last, so an LLM problem never blocks the others
+NIGHTLY_STEPS = [
+    "day_close",
+    "forecast",
+    "anomaly_check",
+    "replenishment",
+    "briefing",  # last, so an LLM problem never blocks the others
 ]
 
 
 def nightly() -> str:
-    """J2 -> J3 -> J5 -> J7, stopping at the first failure (J4 anomalies are deferred)."""
+    """J2 -> J3 -> J4 -> J5 -> J7, stopping at the first failure."""
     messages = []
-    for name, fn in NIGHTLY_STEPS:
+    for name in NIGHTLY_STEPS:
         log.info("Nightly step %s", name)
-        messages.append(f"{name}: {fn()}")
+        messages.append(f"{name}: {JOBS[name]()}")
     return "\n".join(messages)
 
 
@@ -59,6 +65,7 @@ JOBS: dict[str, Callable[[], str]] = {
     "day_close": day_close,
     "month_close": month_close,
     "forecast": forecast,
+    "anomaly_check": anomaly_check,
     "replenishment": replenishment,
     "briefing": briefing,
     "nightly": nightly,

@@ -1,17 +1,19 @@
 from datetime import timedelta
 
-from reporting.models import AggSalesDaily
+from django.db import transaction
+from reporting.models import AggSalesDaily, DimProduct
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from retail_common.api import ApiError
-from retail_common.auth import BRANCH_MANAGER, HQ_ADMIN, HasRole
+from retail_common.api import ApiError, Pagination
+from retail_common.auth import BRANCH_MANAGER, HQ_ADMIN, HasRole, require_branch_access
 from retail_common.models import SKU_MAX_LENGTH
 
-from .models import DemandForecast, ForecastRun
+from .models import DemandForecast, ForecastRun, SalesAnomaly
 
 ACTUAL_DAYS = 56
+ROLES = (HQ_ADMIN, BRANCH_MANAGER)
 
 
 class ForecastQuery(serializers.Serializer):
@@ -26,7 +28,7 @@ def score(value):
 class ForecastView(APIView):
     """GET /forecasts?branch_id=&sku=: the latest finished forecast plus 56 days of actuals."""
 
-    permission_classes = [HasRole(HQ_ADMIN, BRANCH_MANAGER, branch_from="branch_id")]
+    permission_classes = [HasRole(*ROLES, branch_from="branch_id")]
 
     def get(self, request):
         query = ForecastQuery(data=request.query_params)
@@ -81,3 +83,71 @@ class ForecastView(APIView):
                 ],
             }
         )
+
+
+class AnomalyQuery(serializers.Serializer):
+    branch_id = serializers.CharField(max_length=10, required=False)
+    status = serializers.ChoiceField(SalesAnomaly.Status.values, default=SalesAnomaly.Status.OPEN)
+
+
+class AnomalyBody(serializers.Serializer):
+    status = serializers.ChoiceField([SalesAnomaly.Status.CHECKED, SalesAnomaly.Status.DISMISSED])
+
+
+def anomaly_data(a: SalesAnomaly, names: dict[str, str]) -> dict:
+    return {
+        "anomaly_id": a.anomaly_id,
+        "run_id": a.run_id,
+        "branch_id": a.branch_id,
+        "sku": a.sku,
+        "name": names.get(a.sku, ""),
+        "sale_date": a.sale_date,
+        "actual_units": a.actual_units,
+        "expected_low": str(a.expected_low),
+        "days_below": a.days_below,
+        "status": a.status,
+    }
+
+
+def product_names(alerts) -> dict[str, str]:
+    return dict(DimProduct.objects.filter(sku__in={a.sku for a in alerts}).values_list("sku", "name"))
+
+
+class AnomalyListView(APIView):
+    """GET /anomalies?branch_id=&status=OPEN, newest first. Without branch_id: every branch the user can see."""
+
+    permission_classes = [HasRole(*ROLES, branch_from="branch_id")]
+
+    def get(self, request):
+        query = AnomalyQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        qs = SalesAnomaly.objects.filter(status=params["status"]).order_by(
+            "-sale_date", "-days_below", "branch_id", "sku"
+        )
+        if "branch_id" in params:
+            qs = qs.filter(branch_id=params["branch_id"])
+        elif (allowed := request.user.branch_ids(*ROLES)) is not None:
+            qs = qs.filter(branch_id__in=allowed)
+        paginator = Pagination()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        names = product_names(page)
+        return Response({"results": [anomaly_data(a, names) for a in page], "count": paginator.page.paginator.count})
+
+
+class AnomalyDetailView(APIView):
+    """PATCH /anomalies/{id} {"status": "CHECKED" | "DISMISSED"}"""
+
+    permission_classes = [HasRole(*ROLES)]
+
+    def patch(self, request, anomaly_id):
+        body = AnomalyBody(data=request.data)
+        body.is_valid(raise_exception=True)
+        with transaction.atomic():
+            alert = SalesAnomaly.objects.select_for_update().filter(pk=anomaly_id).first()
+            if alert is None:
+                raise ApiError("NOT_FOUND", "No such sales alert", status=status.HTTP_404_NOT_FOUND)
+            require_branch_access(request, alert.branch_id, *ROLES)
+            alert.status = body.validated_data["status"]
+            alert.save(update_fields=["status"])
+        return Response(anomaly_data(alert, product_names([alert])))

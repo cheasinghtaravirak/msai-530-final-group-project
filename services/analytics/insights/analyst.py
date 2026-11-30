@@ -7,6 +7,7 @@ date, or the answer is retried once and then replaced by a refusal. Charts are h
 
 import ast
 import asyncio
+import calendar
 import json
 import logging
 import math
@@ -23,10 +24,11 @@ from itertools import pairwise
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, create_sdk_mcp_server, query, tool
 from django.conf import settings
 from django.db import connection
-from django.db.models import Count, Q, Sum
-from forecasting.models import DemandForecast, ForecastRun
+from django.db.models import Count, F, OuterRef, Q, Subquery, Sum, Value
+from django.db.models.functions import Coalesce, ExtractIsoWeekDay
+from forecasting.models import DemandForecast, ForecastRun, SalesAnomaly
 from replenishment.models import Recommendation
-from reporting.models import AggSalesDaily, DimBranch, DimProduct, StockCurrent
+from reporting.models import AggSalesDaily, DimBranch, DimProduct, FactSalesLine, StockCurrent
 
 from .llm import allowed_numbers, numbers_in
 
@@ -82,6 +84,25 @@ def find_products(scope: Scope, search: str = "") -> dict:
     }
 
 
+def period(scope: Scope, date_from: str | None, date_to: str | None) -> tuple[date, date]:
+    end = day(date_to, scope.today)
+    start = day(date_from, end)
+    if start > end or (end - start).days > MAX_DAYS:
+        raise ValueError(f"date range must run forwards and span at most {MAX_DAYS} days")
+    return start, end
+
+
+def narrowed(rows, scope: Scope, branch_id: str | None, sku: str | None, category: str | None, products: dict):
+    """Rows of a table keyed by branch_id and sku, cut to the asker's branches and the asked product or category."""
+    if (ids := scope.branches(branch_id)) is not None:
+        rows = rows.filter(branch_id__in=ids)
+    if sku:
+        rows = rows.filter(sku=sku)
+    if category:
+        rows = rows.filter(sku__in=[s for s, p in products.items() if category.lower() in p.category_name.lower()])
+    return rows
+
+
 GROUPS = {"branch": "branch_id", "product": "sku", "day": "sale_date"}
 
 
@@ -95,18 +116,10 @@ def sales(
     group_by: str = "branch",
 ) -> dict:
     """Revenue, units and orders from agg_sales_daily, totalled and broken down by branch, product, category or day."""
-    end = day(date_to, scope.today)
-    start = day(date_from, end)
-    if start > end or (end - start).days > MAX_DAYS:
-        raise ValueError(f"date range must run forwards and span at most {MAX_DAYS} days")
-    rows = AggSalesDaily.objects.filter(sale_date__range=(start, end))
-    if (ids := scope.branches(branch_id)) is not None:
-        rows = rows.filter(branch_id__in=ids)
-    if sku:
-        rows = rows.filter(sku=sku)
+    start, end = period(scope, date_from, date_to)
     products = {p.sku: p for p in DimProduct.objects.all()}
-    if category:
-        rows = rows.filter(sku__in=[s for s, p in products.items() if category.lower() in p.category_name.lower()])
+    rows = AggSalesDaily.objects.filter(sale_date__range=(start, end))
+    rows = narrowed(rows, scope, branch_id, sku, category, products)
     total = rows.aggregate(revenue=Sum("revenue"), units=Sum("units"), orders=Sum("order_count"))
     sums = {"revenue": Sum("revenue"), "units": Sum("units"), "orders": Sum("order_count")}
     if group_by == "category":
@@ -135,6 +148,99 @@ def sales(
         "group_by": group_by,
         "groups": groups[: MAX_ROWS if group_by != "day" else MAX_DAYS],
         "groups_total": len(groups),
+    }
+
+
+SALE = Q(entry_type=FactSalesLine.EntryType.SALE)
+REFUND = Q(entry_type=FactSalesLine.EntryType.REFUND)
+LINE_SUMS = {
+    "orders": Count("order_id", distinct=True, filter=SALE),
+    "units_sold": Sum("qty", filter=SALE),
+    "sales_amount": Sum("net_amount", filter=SALE),
+    "refunded_orders": Count("order_id", distinct=True, filter=REFUND),
+    "units_refunded": Sum("qty", filter=REFUND),  # refund lines are negative
+    "refund_amount": Sum("net_amount", filter=REFUND),
+}
+HISTORY_METRICS = (*LINE_SUMS, "units_refunded_pct", "amount_refunded_pct", "net_amount", "avg_order_value",
+                   "items_per_order")  # fmt: skip
+REFUND_METRICS = ("refunded_orders", "units_refunded", "refund_amount", "units_refunded_pct", "amount_refunded_pct")
+# ponytail: one lookup per line, about 0.2 s a month and 1.2 s for 13 months locally; join dim_product if it grows.
+CATEGORY = Coalesce(Subquery(DimProduct.objects.filter(sku=OuterRef("sku")).values("category_name")[:1]),
+                    Value("Unknown"))  # fmt: skip
+HISTORY_GROUPS = {  # group_by: (the database key, how a group names itself)
+    "product": (F("sku"), lambda key, names: {"sku": key, "name": names.get(key, "")}),
+    "category": (CATEGORY, lambda key, names: {"category": key}),
+    "branch": (F("branch_id"), lambda key, names: {"branch_id": key}),
+    "day": (F("sale_date"), lambda key, names: {"date": key.isoformat()}),
+    "weekday": (ExtractIsoWeekDay("sale_date"), lambda key, names: {"weekday": calendar.day_name[key - 1]}),
+}
+
+
+def ratio(part, whole, scale: int = 1) -> str:
+    return str((Decimal(part) * scale / whole).quantize(CENT)) if whole else "0.00"
+
+
+def history_metrics(sums: dict) -> dict:
+    sold, refunded = sums["units_sold"] or 0, abs(sums["units_refunded"] or 0)
+    sold_amount, refunded_amount = sums["sales_amount"] or Decimal(0), abs(sums["refund_amount"] or Decimal(0))
+    orders = sums["orders"]
+    return {
+        "orders": orders, "units_sold": sold, "sales_amount": money(sold_amount),
+        "refunded_orders": sums["refunded_orders"], "units_refunded": refunded, "refund_amount": money(refunded_amount),
+        "units_refunded_pct": ratio(refunded, sold, 100),
+        "amount_refunded_pct": ratio(refunded_amount, sold_amount, 100),
+        "net_amount": money(sold_amount - refunded_amount),
+        "avg_order_value": ratio(sold_amount, orders), "items_per_order": ratio(sold, orders),
+    }  # fmt: skip
+
+
+def sales_history(
+    scope: Scope,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    branch_id: str | None = None,
+    sku: str | None = None,
+    category: str | None = None,
+    group_by: str = "product",
+    sort_by: str = "sales_amount",
+    order: str = "desc",
+    limit: int = 10,
+) -> dict:
+    """Orders, units, refunds and basket size from the sale and refund lines, totalled and grouped."""
+    if group_by != "none" and group_by not in HISTORY_GROUPS:
+        raise ValueError(f"group_by must be one of: {', '.join(HISTORY_GROUPS)}, none")
+    if sort_by not in HISTORY_METRICS:
+        raise ValueError(f"sort_by must be one of: {', '.join(HISTORY_METRICS)}")
+    if order not in ("desc", "asc"):
+        raise ValueError("order must be desc or asc")
+    if not 1 <= (limit := int(limit)) <= MAX_ROWS:
+        raise ValueError(f"limit must be 1 to {MAX_ROWS}")
+    start, end = period(scope, date_from, date_to)
+    products = {p.sku: p for p in DimProduct.objects.all()}
+    rows = FactSalesLine.objects.filter(sale_date__range=(start, end))
+    rows = narrowed(rows, scope, branch_id, sku, category, products)
+    groups = []
+    if group_by in HISTORY_GROUPS:
+        key, label = HISTORY_GROUPS[group_by]
+        names = {s: p.name for s, p in products.items()}
+        for sums in rows.annotate(key=key).values("key").annotate(**LINE_SUMS):
+            groups.append((sums["key"], {**label(sums["key"], names), **history_metrics(sums)}))
+    no_refunds = sum(1 for _, g in groups if g["refunded_orders"] == 0)
+    if order == "asc" and sort_by in REFUND_METRICS:
+        # "Least refunded" means least among what sold and was refunded; the rest are counted, not listed.
+        groups = [(k, g) for k, g in groups if g["units_sold"] > 0 and g["refunded_orders"] > 0]
+    sign = -1 if order == "desc" else 1
+    groups.sort(key=lambda kg: (sign * Decimal(kg[1][sort_by]), kg[0]))
+    return {
+        "date_from": start.isoformat(),
+        "date_to": end.isoformat(),
+        "group_by": group_by,
+        "sort_by": sort_by,
+        "order": order,
+        "total": history_metrics(rows.aggregate(**LINE_SUMS)),
+        "groups": [g for _, g in groups[:limit]],
+        "groups_total": len(groups),
+        "groups_with_no_refunds": no_refunds,
     }
 
 
@@ -180,6 +286,29 @@ def reorders(scope: Scope, branch_id: str | None = None) -> dict:
                 "reason": r.reason,
             }
             for r in rows.order_by("-suggested_qty")[:MAX_ROWS]
+        ],  # fmt: skip
+    }
+
+
+def sales_alerts(scope: Scope, branch_id: str | None = None) -> dict:
+    """Open sales alerts (J4): products that sold below the forecast's low end days in a row, newest first."""
+    rows = SalesAnomaly.objects.filter(status=SalesAnomaly.Status.OPEN)
+    if (ids := scope.branches(branch_id)) is not None:
+        rows = rows.filter(branch_id__in=ids)
+    names = dict(DimProduct.objects.values_list("sku", "name"))
+    return {
+        "open": rows.count(),
+        "newest": [
+            {
+                "branch_id": a.branch_id,
+                "sku": a.sku,
+                "name": names.get(a.sku, ""),
+                "date": a.sale_date.isoformat(),
+                "units_sold": a.actual_units,
+                "expected_at_least": money(a.expected_low),
+                "days_below": a.days_below,
+            }
+            for a in rows.order_by("-sale_date", "-days_below", "branch_id", "sku")[:MAX_ROWS]
         ],  # fmt: skip
     }
 
@@ -360,10 +489,31 @@ TOOLS = {
                   "day. Dates default to today. Omit branch_id for all branches the user can see.",
                   props(date_from=DATE, date_to=DATE, branch_id="e.g. BR-01", sku="one product", category="category "
                         "name", group_by="branch, product, category or day")),
+    "sales_history": Tool(sales_history,
+                          "Orders, units sold, refunds and basket size from the individual sale and refund lines "
+                          "(what the Sales history page lists), totalled and grouped by product, category, branch, "
+                          "day or weekday, sorted by any measure. Use it for refunds (most or least refunded, "
+                          "refunded amount, refunded orders, units_refunded_pct = share of units refunded, "
+                          "amount_refunded_pct = share of money refunded; say which one you quote), order counts, "
+                          "average order value, items per order and the busiest days or weekdays; use sales for "
+                          "revenue and unit trends. A refund counts on the day it was made. With order asc on a "
+                          "refund measure only groups that sold and had a refund are listed; groups_with_no_refunds "
+                          "counts the groups with none.",
+                          {"type": "object", "properties": {
+                              **props(date_from=DATE, date_to=DATE, branch_id="e.g. BR-01", sku="one product",
+                                      category="category name")["properties"],
+                              "group_by": {"enum": [*HISTORY_GROUPS, "none"], "description": "default product"},
+                              "sort_by": {"enum": list(HISTORY_METRICS), "description": "default sales_amount"},
+                              "order": {"enum": ["desc", "asc"], "description": "default desc"},
+                              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_ROWS,
+                                        "description": "groups to list, default 10"}}}),
     "stock": Tool(stock, "Current stock: lines counted, lines out of stock, and the lowest on-hand lines.",
                   props(branch_id="e.g. BR-01", sku="one product")),
     "reorders": Tool(reorders, "Pending reorder and transfer suggestions, largest first, with the reason.",
                      props(branch_id="e.g. BR-01")),
+    "sales_alerts": Tool(sales_alerts, "Open sales alerts: products selling below the forecast's low end two or "
+                         "more days in a row (an empty shelf, a wrong price or a supply gap), newest first.",
+                         props(branch_id="e.g. BR-01")),
     "forecast": Tool(forecast, "Daily demand forecast for one product at one branch, with a total.",
                      props(branch_id="e.g. BR-01", sku="the product's SKU")),
     "calculate": Tool(calculate, "Work out a difference, ratio or percentage from figures you already have, "
