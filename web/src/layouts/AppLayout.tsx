@@ -32,6 +32,7 @@ import {
   IconPackage,
   IconReceipt,
   IconReceiptRefund,
+  IconSparkles,
   IconSun,
   IconSunMoon,
   IconTruckDelivery,
@@ -66,6 +67,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
     section: "Branch",
     items: [
       { label: "Branch dashboard", to: "/branch", icon: IconChartBar, roles: ["HQ_ADMIN", "BRANCH_MANAGER"] },
+      { label: "AI analyst", to: "/analyst", icon: IconSparkles, roles: ["HQ_ADMIN", "BRANCH_MANAGER"] },
       { label: "Stock", to: "/branch/stock", icon: IconBox, roles: ["BRANCH_MANAGER"] },
       { label: "Sales history", to: "/branch/sales", icon: IconReceiptRefund, roles: ["BRANCH_MANAGER"] },
       { label: "Reorder suggestions", to: "/branch/reorders", icon: IconTruckDelivery, roles: ["BRANCH_MANAGER"] },

@@ -34,7 +34,7 @@ server {
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Service-Token   "";
     proxy_connect_timeout 3s;
-    proxy_read_timeout 60s;
+    proxy_read_timeout 120s;  # the AI analyst can take two LLM attempts
     add_header X-Request-ID $req_id always;
 
     location ~ ^/api/(admin|catalog|inventory|order|analytics)/internal(/|$) {

@@ -14,6 +14,7 @@ import { HqDashboard } from "./features/hq/HqDashboard";
 import { JobsPage } from "./features/hq/JobsPage";
 import { ProductsPage } from "./features/hq/ProductsPage";
 import { UsersPage } from "./features/hq/UsersPage";
+import { AnalystPage } from "./features/insights/AnalystPage";
 import { PosPage } from "./features/pos/PosPage";
 import { SalesHistoryPage, TodaysSalesPage } from "./features/sales/SalesPages";
 import { AppLayout } from "./layouts/AppLayout";
@@ -106,6 +107,14 @@ export function App() {
           element={
             <RequireRole roles={["BRANCH_MANAGER"]}>
               <PurchaseOrdersPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="analyst"
+          element={
+            <RequireRole roles={["HQ_ADMIN", "BRANCH_MANAGER"]}>
+              <AnalystPage />
             </RequireRole>
           }
         />

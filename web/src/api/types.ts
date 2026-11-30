@@ -109,6 +109,18 @@ export interface Explanation {
   created_at: string;
 }
 
+export interface AnalystAnswer {
+  answer: string;
+  status: "OK" | "REFUSED";
+  model: string;
+  latency_ms: number;
+  tools_used: string[];
+}
+
+/** One line of the NDJSON reply from POST /analytics/analyst/ask. */
+export type AnalystEvent =
+  { type: "step"; tool: string } | ({ type: "answer" } & AnalystAnswer) | { type: "error"; message: string };
+
 export interface Briefing {
   briefing_id: string;
   branch_id: string;
