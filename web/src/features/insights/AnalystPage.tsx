@@ -1,11 +1,23 @@
 import { ActionIcon, Button, CopyButton, Textarea, ThemeIcon, Tooltip, UnstyledButton } from "@mantine/core";
 import { useReducedMotion } from "@mantine/hooks";
-import { IconArrowUp, IconCheck, IconCopy, IconInfoCircle, IconPlus, IconSparkles } from "@tabler/icons-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  IconArrowUp,
+  IconCheck,
+  IconCopy,
+  IconDownload,
+  IconFileDownload,
+  IconInfoCircle,
+  IconPlus,
+  IconSparkles,
+} from "@tabler/icons-react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 
 import { ApiError, apiStream } from "../../api/client";
 import type { AnalystAnswer, AnalystEvent } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
+import { branchIds, type CurrentUser } from "../../auth/roles";
+import { BRANCH_TZ, today } from "../../ui";
 import { AnalystChart } from "./AnalystChart";
 
 type Turn =
@@ -36,6 +48,45 @@ const SUGGESTIONS = [
 ];
 
 const HISTORY_TURNS = 4;
+
+type ReportTarget = { kind: "conversation" } | { kind: "turn"; id: string };
+type Report = { target: ReportTarget; generatedAt: Date };
+
+interface ReportMeta {
+  title: string;
+  generatedAt: string;
+  preparedFor: string;
+  scope: string;
+}
+
+/** Set on <html> while a report prints. styles.css hides the app around the thread and lays it out for A4. */
+const REPORT_CLASS = "analyst-report-mode";
+
+const GENERATED_AT = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: BRANCH_TZ,
+});
+
+function reportMeta(user: CurrentUser | null, generatedAt: Date): ReportMeta {
+  const branches = branchIds(user, ["HQ_ADMIN", "BRANCH_MANAGER"]);
+  return {
+    title: "Retail Ops · AI analyst report",
+    generatedAt: GENERATED_AT.format(generatedAt),
+    preparedFor: user?.full_name ?? "",
+    scope:
+      branches === null ? "All branches" : `${branches.length === 1 ? "Branch" : "Branches"} ${branches.join(", ")}`,
+  };
+}
+
+/** Only answered, non-refused turns go into a report. */
+function inReport(turn: Turn): boolean {
+  return turn.phase === "answered" && turn.answer.status === "OK";
+}
 
 function stepLabel(tool: string): string {
   return TOOL_LABEL[tool]?.step ?? `Using ${tool.replaceAll("_", " ")}`;
@@ -87,8 +138,43 @@ export function AnalystPage() {
   const reduceMotion = useReducedMotion();
   const busy = turns.some((t) => t.phase === "thinking");
   const empty = turns.length === 0;
+  const [report, setReport] = useState<Report | null>(null);
+  const reportable = turns.some(inReport);
 
   useEffect(() => saveTurns(storageKey, turns), [storageKey, turns]);
+
+  useLayoutEffect(() => {
+    if (!report) return;
+    const root = document.documentElement;
+    const title = document.title;
+    root.classList.add(REPORT_CLASS);
+    document.title = `AI analyst report ${today()}`;
+    return () => {
+      root.classList.remove(REPORT_CLASS);
+      document.title = title;
+    };
+  }, [report]);
+
+  // Ctrl/Cmd+P prints the same report as the button, for the whole conversation.
+  useEffect(() => {
+    if (!reportable) return;
+    const before = () =>
+      flushSync(() => setReport((r) => r ?? { target: { kind: "conversation" }, generatedAt: new Date() }));
+    const after = () => setReport(null);
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => {
+      window.removeEventListener("beforeprint", before);
+      window.removeEventListener("afterprint", after);
+    };
+  }, [reportable]);
+
+  /** Two frames let the charts' ResponsiveContainer re-measure to the report width before printing. */
+  async function printReport(target: ReportTarget) {
+    flushSync(() => setReport({ target, generatedAt: new Date() }));
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    window.print();
+  }
 
   useEffect(() => composerRef.current?.focus(), []);
 
@@ -153,11 +239,26 @@ export function AnalystPage() {
       ) : (
         <header className="analyst-bar">
           <h1 className="analyst-title">AI analyst</h1>
-          <Button variant="subtle" color="gray" size="sm" leftSection={<IconPlus size={16} />} onClick={newChat}>
-            New chat
-          </Button>
+          <div className="analyst-bar-actions">
+            {reportable && (
+              <Button
+                variant="subtle"
+                color="gray"
+                size="sm"
+                leftSection={<IconDownload size={16} />}
+                onClick={() => printReport({ kind: "conversation" })}
+              >
+                Download report
+              </Button>
+            )}
+            <Button variant="subtle" color="gray" size="sm" leftSection={<IconPlus size={16} />} onClick={newChat}>
+              New chat
+            </Button>
+          </div>
         </header>
       )}
+
+      {!empty && <ReportHead meta={reportMeta(user, report?.generatedAt ?? new Date())} />}
 
       {!empty && (
         <div className="analyst-thread" aria-live="polite">
@@ -166,15 +267,24 @@ export function AnalystPage() {
               key={turn.id}
               turn={turn}
               busy={busy}
+              reporting={report !== null}
+              outOfReport={!inReport(turn) || (report?.target.kind === "turn" && report.target.id !== turn.id)}
               onRetry={() =>
                 send(
                   turn.question,
                   turns.filter((t) => t.id !== turn.id),
                 )
               }
+              onPrint={() => printReport({ kind: "turn", id: turn.id })}
             />
           ))}
         </div>
+      )}
+
+      {!empty && (
+        <p className="analyst-report-foot">
+          Every figure in this report was checked against the company&apos;s data when the answer was given.
+        </p>
       )}
 
       <div className="analyst-dock">
@@ -234,12 +344,40 @@ export function AnalystPage() {
   );
 }
 
-function TurnView({ turn, busy, onRetry }: { turn: Turn; busy: boolean; onRetry: () => void }) {
+/** Shown only in report mode; the date comes from the moment printing started. */
+function ReportHead({ meta }: { meta: ReportMeta }) {
   return (
-    <article className="analyst-turn">
+    <div className="analyst-report-head">
+      <p className="analyst-report-title">{meta.title}</p>
+      <p className="analyst-report-meta">
+        {[meta.preparedFor && `Prepared for ${meta.preparedFor}`, meta.scope, meta.generatedAt]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+    </div>
+  );
+}
+
+function TurnView({
+  turn,
+  busy,
+  reporting,
+  outOfReport,
+  onRetry,
+  onPrint,
+}: {
+  turn: Turn;
+  busy: boolean;
+  reporting: boolean;
+  outOfReport: boolean;
+  onRetry: () => void;
+  onPrint: () => void;
+}) {
+  return (
+    <article className="analyst-turn" data-report-skip={outOfReport || undefined}>
       <p className="analyst-question">{turn.question}</p>
       {turn.phase === "thinking" && <Progress steps={turn.steps} />}
-      {turn.phase === "answered" && <AnswerView answer={turn.answer} />}
+      {turn.phase === "answered" && <AnswerView answer={turn.answer} still={reporting} onPrint={onPrint} />}
       {turn.phase === "failed" && (
         <div className="analyst-failed">
           <p>{turn.message}</p>
@@ -295,7 +433,7 @@ function blocks(text: string): Block[] {
   return out;
 }
 
-function AnswerView({ answer }: { answer: AnalystAnswer }) {
+function AnswerView({ answer, still, onPrint }: { answer: AnalystAnswer; still: boolean; onPrint: () => void }) {
   if (answer.status === "REFUSED") {
     return (
       <div className="analyst-answer" data-refused>
@@ -320,18 +458,37 @@ function AnswerView({ answer }: { answer: AnalystAnswer }) {
         )}
       </div>
       {answer.charts.map((chart, i) => (
-        <AnalystChart key={i} spec={chart} />
+        <AnalystChart key={i} spec={chart} still={still} />
       ))}
       <div className="analyst-meta">
         <CopyButton value={answer.answer} timeout={1500}>
           {({ copied, copy }) => (
             <Tooltip label={copied ? "Copied" : "Copy"} openDelay={300}>
-              <ActionIcon variant="subtle" color="gray" size="md" aria-label="Copy" onClick={copy}>
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="md"
+                className="analyst-meta-action"
+                aria-label="Copy"
+                onClick={copy}
+              >
                 {copied ? <IconCheck size={16} /> : <IconCopy size={16} stroke={1.7} />}
               </ActionIcon>
             </Tooltip>
           )}
         </CopyButton>
+        <Tooltip label="Download this answer" openDelay={300}>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="md"
+            className="analyst-meta-action"
+            aria-label="Download this answer"
+            onClick={onPrint}
+          >
+            <IconFileDownload size={16} stroke={1.7} />
+          </ActionIcon>
+        </Tooltip>
         <span className="num">{checkedSummary(answer)}</span>
       </div>
     </div>

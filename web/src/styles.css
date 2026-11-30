@@ -1,4 +1,5 @@
-:root {
+:root,
+:root.analyst-report-mode[data-mantine-color-scheme] {
   --app-canvas: #f5f5f7;
   --app-surface: #ffffff;
   --app-hairline: rgb(0 0 0 / 0.08);
@@ -242,6 +243,10 @@ fieldset:disabled .press:active {
   margin-bottom: 8px;
   border-bottom: 1px solid var(--app-hairline);
 }
+.analyst-bar-actions {
+  display: flex;
+  gap: 4px;
+}
 .analyst-title {
   margin: 0;
   font-size: var(--mantine-font-size-md);
@@ -311,6 +316,16 @@ fieldset:disabled .press:active {
   color: var(--mantine-color-dimmed);
   font-size: var(--mantine-font-size-sm);
 }
+/* 44px tall hit areas that meet, without overlapping, across the 6px gap. Mantine clips ActionIcon
+   overflow, which would clip the hit area too. */
+.analyst-meta-action {
+  overflow: visible;
+}
+.analyst-meta-action::before {
+  content: "";
+  position: absolute;
+  inset: -8px -3px;
+}
 
 .analyst-chart {
   margin: 16px 0 0;
@@ -331,8 +346,13 @@ fieldset:disabled .press:active {
   font-weight: 600;
   line-height: 1.4;
 }
-.analyst-chart-toggle {
+.analyst-chart-actions {
+  display: flex;
   flex-shrink: 0;
+  gap: 12px;
+}
+.analyst-chart-toggle {
+  position: relative;
   font-size: var(--mantine-font-size-xs);
   color: var(--mantine-color-dimmed);
   border-radius: 4px;
@@ -341,6 +361,12 @@ fieldset:disabled .press:active {
   .analyst-chart-toggle:hover {
     color: var(--mantine-color-text);
   }
+}
+/* A 44px tall hit area around the 12px text; neighbours meet across the 12px gap. */
+.analyst-chart-toggle::before {
+  content: "";
+  position: absolute;
+  inset: -14px -6px;
 }
 .analyst-chart-toggle:focus-visible {
   outline: 2px solid var(--mantine-primary-color-filled);
@@ -555,6 +581,110 @@ fieldset:disabled .press:active {
   text-align: center;
   font-size: var(--mantine-font-size-xs);
   color: var(--mantine-color-dimmed);
+}
+
+/* Downloadable report: printed through the browser. AnalystPage sets .analyst-report-mode on <html> while
+   printing; the class alone also previews the report on screen. Light colours always: it prints on white. */
+.analyst-report-head,
+.analyst-report-foot {
+  display: none;
+}
+:root.analyst-report-mode[data-mantine-color-scheme] {
+  color-scheme: light;
+  --mantine-color-scheme: light;
+  --mantine-color-text: var(--mantine-color-black);
+  --mantine-color-body: var(--mantine-color-white);
+  --mantine-color-dimmed: var(--mantine-color-gray-6);
+  --app-canvas: #ffffff;
+  --app-hairline: rgb(0 0 0 / 0.12);
+}
+.analyst-report-mode .chrome,
+.analyst-report-mode .skip-link,
+.analyst-report-mode .analyst-bar,
+.analyst-report-mode .analyst-dock,
+.analyst-report-mode .analyst-meta-action,
+.analyst-report-mode .analyst-chart-actions,
+.analyst-report-mode .analyst-turn[data-report-skip],
+.analyst-report-mode .recharts-tooltip-wrapper,
+.analyst-report-mode .mantine-Tooltip-tooltip {
+  display: none;
+}
+.analyst-report-mode .app-main {
+  min-height: 0;
+  padding: 24px 0;
+}
+.analyst-report-mode .analyst {
+  width: 100%;
+  max-width: 180mm;
+  min-height: 0;
+}
+.analyst-report-mode .analyst-report-head {
+  display: block;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--app-hairline);
+}
+.analyst-report-title {
+  margin: 0;
+  font-size: var(--mantine-font-size-xl);
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+.analyst-report-meta {
+  margin: 4px 0 0;
+  font-size: var(--mantine-font-size-sm);
+  color: var(--mantine-color-dimmed);
+}
+.analyst-report-mode .analyst-turn,
+.analyst-report-mode .analyst-chart {
+  break-inside: avoid;
+}
+.analyst-report-mode .analyst-question {
+  align-self: stretch;
+  max-width: none;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-weight: 600;
+  break-after: avoid;
+}
+.analyst-report-mode .analyst-meta {
+  margin-left: 0;
+}
+.analyst-report-mode .analyst-chart {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.analyst-report-mode .analyst-chart-table {
+  max-height: none;
+  overflow: visible;
+}
+.analyst-report-mode .analyst-chart-table thead th {
+  position: static;
+}
+/* Ctrl/Cmd+P prints before the charts can re-measure; scale any wider chart down to the column. */
+.analyst-report-mode .recharts-wrapper,
+.analyst-report-mode .recharts-surface {
+  max-width: 100%;
+}
+.analyst-report-mode .recharts-surface {
+  height: auto;
+}
+.analyst-report-mode .analyst-report-foot {
+  display: block;
+  margin: 24px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--app-hairline);
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+}
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  .analyst-report-mode .app-main {
+    padding: 0;
+  }
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
