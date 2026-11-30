@@ -66,6 +66,7 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk  # any fixed base64 UUID
+      KAFKA_LOG_DIRS: /var/lib/kafka/data/logs  # on the volume; the image defaults to /tmp, and a volume root may hold lost+found
     volumes:
       - kafkadata:/var/lib/kafka/data
     ports: ["9094:9094"]  # for scripts run on the host (scripts/fake_orders.py)
