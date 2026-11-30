@@ -23,6 +23,7 @@ import {
 } from "recharts";
 
 import type { ChartKind, ChartSpec, ChartUnit } from "../../api/types";
+import { downloadChartCsv } from "./chartCsv";
 
 const HEIGHT = 260;
 const SURFACE = "var(--app-surface)";
@@ -127,7 +128,7 @@ function maxValue(spec: ChartSpec): number {
 /** Grid, axes, tooltip and legend shared by the charts with a category axis and one value axis. */
 function cartesianChrome(
   spec: ChartSpec,
-  opts: { horizontal?: boolean; cursor: object; icon: "square" | "plainline" },
+  opts: { horizontal?: boolean; cursor: object; icon: "square" | "plainline"; everyLabel?: boolean },
 ) {
   const valueAxis = { tick: TICK, stroke: "none", tickFormatter: tickFormat(spec.unit, maxValue(spec)) };
   const categoryAxis = {
@@ -149,6 +150,10 @@ function cartesianChrome(
     />,
     opts.horizontal ? (
       <XAxis key="x" type="number" {...valueAxis} />
+    ) : // Bars name discrete things, so every one is labelled; slanted when they would collide, and the
+    // slanted names stand in for the axis title.
+    opts.everyLabel && spec.categories.length > 6 ? (
+      <XAxis key="x" {...categoryAxis} interval={0} angle={-35} textAnchor="end" height={72} />
     ) : (
       <XAxis key="x" {...categoryAxis} height={spec.x_label ? 44 : 30} label={xLabel} />
     ),
@@ -167,7 +172,7 @@ const MARGIN = { top: 8, right: 8, bottom: 0, left: 0 };
 function bars({ spec, rows, animate }: Plot, horizontal = false): ReactElement {
   return (
     <BarChart data={rows} layout={horizontal ? "vertical" : "horizontal"} margin={MARGIN} barGap={2}>
-      {cartesianChrome(spec, { horizontal, cursor: BAR_CURSOR, icon: "square" })}
+      {cartesianChrome(spec, { horizontal, cursor: BAR_CURSOR, icon: "square", everyLabel: true })}
       {spec.series.map((s, j) => (
         <Bar
           key={j}
@@ -188,7 +193,7 @@ const RENDERERS: Record<ChartKind, (plot: Plot) => ReactElement> = {
   horizontal_bar: (plot) => bars(plot, true),
   stacked_bar: ({ spec, rows, animate }) => (
     <BarChart data={rows} margin={MARGIN}>
-      {cartesianChrome(spec, { cursor: BAR_CURSOR, icon: "square" })}
+      {cartesianChrome(spec, { cursor: BAR_CURSOR, icon: "square", everyLabel: true })}
       {spec.series.map((s, j) => (
         <Bar
           key={j}
@@ -356,7 +361,8 @@ function DataTable({ spec }: { spec: ChartSpec }) {
   );
 }
 
-export function AnalystChart({ spec }: { spec: ChartSpec }) {
+/** `still` turns animation off so a chart re-measured for the printed report draws in full at once. */
+export function AnalystChart({ spec, still = false }: { spec: ChartSpec; still?: boolean }) {
   const [asTable, setAsTable] = useState(false);
   const reduceMotion = useReducedMotion();
   const height =
@@ -367,9 +373,18 @@ export function AnalystChart({ spec }: { spec: ChartSpec }) {
     <figure className="analyst-chart">
       <figcaption className="analyst-chart-head">
         <span className="analyst-chart-title">{spec.title}</span>
-        <UnstyledButton className="analyst-chart-toggle" onClick={() => setAsTable((t) => !t)}>
-          {asTable ? "Show chart" : "Show table"}
-        </UnstyledButton>
+        <span className="analyst-chart-actions">
+          <UnstyledButton className="analyst-chart-toggle" onClick={() => setAsTable((t) => !t)}>
+            {asTable ? "Show chart" : "Show table"}
+          </UnstyledButton>
+          <UnstyledButton
+            className="analyst-chart-toggle"
+            aria-label={`Download CSV of ${spec.title}`}
+            onClick={() => downloadChartCsv(spec)}
+          >
+            Download CSV
+          </UnstyledButton>
+        </span>
       </figcaption>
       {asTable ? (
         <DataTable spec={spec} />
@@ -378,7 +393,7 @@ export function AnalystChart({ spec }: { spec: ChartSpec }) {
           {spec.y_label && spec.kind !== "pie" && <p className="analyst-chart-axis">{spec.y_label}</p>}
           <div style={{ height }} role="img" aria-label={spec.title}>
             <ResponsiveContainer>
-              {RENDERERS[spec.kind]({ spec, rows: rowsOf(spec), animate: !reduceMotion })}
+              {RENDERERS[spec.kind]({ spec, rows: rowsOf(spec), animate: !reduceMotion && !still })}
             </ResponsiveContainer>
           </div>
         </>
