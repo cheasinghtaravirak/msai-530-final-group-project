@@ -178,6 +178,262 @@ fieldset:disabled .press:active {
   min-height: 100dvh;
 }
 
+/* AI analyst: a centred chat column. Empty, the greeting and composer sit mid-page; with turns,
+   the composer docks at the bottom and the thread scrolls under its fade. */
+.analyst {
+  display: flex;
+  flex-direction: column;
+  max-width: 46rem;
+  margin-inline: auto;
+  min-height: calc(100dvh - var(--app-shell-header-offset, 0rem) - 2 * var(--app-shell-padding, 0rem));
+}
+.analyst[data-empty] {
+  justify-content: center;
+  padding-bottom: 8dvh;
+}
+
+.analyst-hello {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 28px;
+  text-align: center;
+}
+.analyst-greeting {
+  margin: 4px 0 0;
+  font-size: 2rem;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.analyst-lede {
+  margin: 0;
+  max-width: 34rem;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-md);
+}
+
+.analyst-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--app-hairline);
+}
+.analyst-title {
+  margin: 0;
+  font-size: var(--mantine-font-size-md);
+  font-weight: 600;
+  letter-spacing: -0.006em;
+}
+
+.analyst-thread {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  padding-block: 16px 8px;
+}
+.analyst-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.analyst-question {
+  align-self: flex-end;
+  max-width: 80%;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-6));
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.analyst-answer {
+  font-size: 1rem;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.analyst-answer p,
+.analyst-answer ul {
+  margin: 0 0 0.65em;
+}
+.analyst-answer > :last-child {
+  margin-bottom: 0;
+}
+.analyst-answer ul {
+  padding-left: 1.25em;
+}
+.analyst-answer li + li {
+  margin-top: 0.3em;
+}
+.analyst-answer[data-refused] {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  color: var(--mantine-color-dimmed);
+}
+.analyst-answer[data-refused] svg {
+  flex-shrink: 0;
+  margin-top: 0.2em;
+}
+.analyst-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0 -6px;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+}
+
+.analyst-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--mantine-color-red-text);
+}
+.analyst-failed p {
+  margin: 0;
+}
+
+.analyst-progress,
+.analyst-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: var(--mantine-font-size-md);
+}
+.analyst-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.analyst-steps li[data-done] {
+  color: var(--mantine-color-dimmed);
+}
+.analyst-pulse {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-inline: 3px; /* centres it in the 14px slot the step checks use */
+  border-radius: 50%;
+  background: var(--mantine-primary-color-filled);
+  animation: analyst-pulse 1.4s ease-in-out infinite;
+}
+@keyframes analyst-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.7);
+  }
+}
+
+.analyst:not([data-empty]) .analyst-dock {
+  position: sticky;
+  bottom: 0;
+  padding-top: 28px;
+  padding-bottom: var(--mantine-spacing-xs);
+  background: linear-gradient(to bottom, transparent, var(--app-canvas) 28px);
+}
+.analyst-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 8px 8px 18px;
+  border-radius: 22px;
+  background: var(--app-surface);
+  border: 1px solid var(--app-hairline);
+  box-shadow: var(--mantine-shadow-md);
+  transition:
+    border-color 150ms ease-out,
+    box-shadow 150ms ease-out;
+}
+.analyst-composer:focus-within {
+  border-color: var(--mantine-primary-color-filled);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--mantine-primary-color-filled) 22%, transparent),
+    var(--mantine-shadow-md);
+}
+.analyst-field {
+  flex: 1;
+  min-width: 0;
+}
+.analyst-input {
+  padding: 6px 0;
+  font-size: 1rem;
+  line-height: 1.5;
+  background: transparent;
+}
+.analyst-send {
+  position: relative;
+  flex-shrink: 0;
+  transition:
+    background-color 150ms ease-out,
+    transform 100ms ease-out;
+}
+/* A 44px hit area around the 36px button. */
+.analyst-send::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.analyst-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+.analyst-chip {
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--app-hairline);
+  background: transparent;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.4;
+  transition:
+    background-color 150ms ease-out,
+    transform 150ms ease-out;
+}
+@media (hover: hover) {
+  .analyst-chip:hover {
+    background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-6));
+  }
+}
+.analyst-chip:active {
+  transform: scale(0.98);
+}
+.analyst-chip:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+.analyst-note {
+  margin: 8px 0 0;
+  text-align: center;
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+}
+
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .chrome {
     background: var(--app-surface);
@@ -196,8 +452,17 @@ fieldset:disabled .press:active {
 
 @media (prefers-reduced-motion: reduce) {
   .press,
-  .nav-item {
+  .nav-item,
+  .analyst-composer,
+  .analyst-send,
+  .analyst-chip {
     transition: none;
+  }
+  .analyst-pulse {
+    animation: none;
+  }
+  .analyst-chip:active {
+    transform: none;
   }
   .press:active {
     transform: none;
