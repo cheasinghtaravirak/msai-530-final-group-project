@@ -99,6 +99,19 @@ export interface Recommendation {
   fallback: boolean;
 }
 
+export interface SalesAnomaly {
+  anomaly_id: string;
+  run_id: string;
+  branch_id: string;
+  sku: string;
+  name: string;
+  sale_date: string;
+  actual_units: number;
+  expected_low: string;
+  days_below: number;
+  status: "OPEN" | "CHECKED" | "DISMISSED";
+}
+
 export type LlmStatus = "OK" | "FALLBACK";
 
 export interface Explanation {

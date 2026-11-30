@@ -1,12 +1,13 @@
-import { Anchor, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Table, Text, Title } from "@mantine/core";
+import { Anchor, Button, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Table, Text, Title } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { IconBuildingStore } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { api } from "../../api/client";
-import type { Page, SalesPeriod, StockRow } from "../../api/types";
+import type { Page, SalesAnomaly, SalesPeriod, StockRow } from "../../api/types";
 import { useBranch } from "../../auth/BranchContext";
 import { fromCents } from "../../money";
 import { EmptyState, ErrorState, formatMoney, PageHeader, StatTile, today } from "../../ui";
@@ -52,6 +53,7 @@ export function BranchDashboard() {
           <Stack gap="lg" h="100%">
             <StockAlerts branchId={branchId} />
             <Reorders branchId={branchId} />
+            <SalesAlerts branchId={branchId} />
           </Stack>
         </Grid.Col>
       </Grid>
@@ -279,7 +281,7 @@ function StockAlerts({ branchId }: { branchId: string }) {
   ];
 
   return (
-    <Card h="100%">
+    <Card>
       <Stack gap="md">
         <Group justify="space-between">
           <Title order={3}>Stock</Title>
@@ -347,6 +349,101 @@ function Reorders({ branchId }: { branchId: string }) {
             </Text>
           </Group>
         ))}
+      </Stack>
+    </Card>
+  );
+}
+
+const ALERTS_SHOWN = 5;
+type AlertOutcome = "CHECKED" | "DISMISSED";
+
+function SalesAlerts({ branchId }: { branchId: string }) {
+  const queryClient = useQueryClient();
+  const alerts = useQuery({
+    queryKey: ["anomalies", branchId],
+    queryFn: () => {
+      const params = new URLSearchParams({ branch_id: branchId, page_size: String(ALERTS_SHOWN) });
+      return api<Page<SalesAnomaly>>(`/analytics/anomalies?${params}`);
+    },
+  });
+  const close = useMutation({
+    mutationFn: ({ alert, status }: { alert: SalesAnomaly; status: AlertOutcome }) =>
+      api<SalesAnomaly>(`/analytics/anomalies/${alert.anomaly_id}`, { method: "PATCH", json: { status } }),
+    onSuccess: (_, { alert, status }) =>
+      notifications.show({
+        message: `${alert.name || alert.sku}: ${status === "CHECKED" ? "marked as checked" : "alert dismissed"}`,
+      }),
+    onError: (e) => notifications.show({ color: "red", message: (e as Error).message }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["anomalies", branchId] }),
+  });
+  const rows = alerts.data?.results ?? [];
+  const more = (alerts.data?.count ?? 0) - rows.length;
+
+  return (
+    <Card>
+      <Stack gap="md">
+        <div>
+          <Title order={3}>Sales alerts</Title>
+          <Text size="sm" c="dimmed">
+            Products that sold below their forecast&apos;s low end two days in a row. Check the shelf, the price and
+            deliveries.
+          </Text>
+        </div>
+        {alerts.error && <ErrorState error={alerts.error} onRetry={() => alerts.refetch()} />}
+        {alerts.isLoading && loading}
+        {alerts.data && rows.length === 0 && (
+          <Text size="sm" fw={500}>
+            No sales alerts
+          </Text>
+        )}
+        {rows.map((a) => {
+          const name = a.name || a.sku;
+          const busy = close.isPending && close.variables?.alert.anomaly_id === a.anomaly_id;
+          const act = (status: AlertOutcome) => close.mutate({ alert: a, status });
+          return (
+            <Group key={a.anomaly_id} justify="space-between" wrap="nowrap" align="flex-start">
+              <div style={{ minWidth: 0 }}>
+                <Text size="sm" fw={500} truncate>
+                  {name}
+                </Text>
+                <Text size="sm" c="dimmed" className="num">
+                  Sold {a.actual_units}, expected at least {Number(a.expected_low)}
+                </Text>
+                <Text size="xs" c="dimmed" className="num">
+                  {a.days_below} days in a row, to {a.sale_date}
+                </Text>
+              </div>
+              <Group gap={4} wrap="nowrap">
+                <Button
+                  size="compact-xs"
+                  variant="default"
+                  onClick={() => act("CHECKED")}
+                  loading={busy && close.variables?.status === "CHECKED"}
+                  disabled={busy}
+                  aria-label={`Mark the alert for ${name} as checked`}
+                >
+                  Checked
+                </Button>
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  color="gray"
+                  onClick={() => act("DISMISSED")}
+                  loading={busy && close.variables?.status === "DISMISSED"}
+                  disabled={busy}
+                  aria-label={`Dismiss the alert for ${name}`}
+                >
+                  Dismiss
+                </Button>
+              </Group>
+            </Group>
+          );
+        })}
+        {more > 0 && (
+          <Text size="sm" c="dimmed">
+            {more} more
+          </Text>
+        )}
       </Stack>
     </Card>
   );

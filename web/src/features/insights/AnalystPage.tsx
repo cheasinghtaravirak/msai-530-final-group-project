@@ -28,10 +28,12 @@ type Turn =
 /** What each analyst tool shows while it runs, and how the answer's footer names what it checked. */
 const TOOL_LABEL: Record<string, { step: string; checked: string | null }> = {
   sales: { step: "Reading sales", checked: "sales" },
+  sales_history: { step: "Reading sales history", checked: "sales history" },
   stock: { step: "Checking stock", checked: "stock" },
   find_products: { step: "Looking up products", checked: "products" },
   list_branches: { step: "Listing branches", checked: "branches" },
   reorders: { step: "Reviewing reorder suggestions", checked: "reorder suggestions" },
+  sales_alerts: { step: "Checking sales alerts", checked: "sales alerts" },
   forecast: { step: "Reading the forecast", checked: "the forecast" },
   calculate: { step: "Calculating", checked: null },
   show_chart: { step: "Drawing a chart", checked: null },

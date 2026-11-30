@@ -41,8 +41,8 @@ Reports, forecasts, reorder suggestions and LLM briefings (design doc §4.5, §6
 | `GET /briefings?branch_id=&date=` | HQ, manager | 4 (Nov 30, LLM) |
 | `GET /stock-policies?branch_id=` | HQ | 4 (seeded, minimal UI) |
 | `PUT /stock-policies` | HQ | 4 (seeded, minimal UI) |
-| `GET /anomalies?branch_id=&status=` | HQ, manager | Deferred |
-| `PATCH /anomalies/{id}` | HQ, manager | Deferred |
+| `GET /anomalies?branch_id=&status=` | HQ, manager | 4 |
+| `PATCH /anomalies/{id}` | HQ, manager | 4 |
 
 ## Phase 1: live now
 
@@ -56,7 +56,7 @@ Branches as Analytics knows them, copied from `branch.upserted`. A debugging vie
 
 ### `POST /jobs/{job}/run`
 
-Queues a job. `job` is one of `reconcile`, `day_close`, `month_close`, `forecast`, `replenishment`, `briefing` or `nightly`. The scheduler picks it up within a few seconds. Returns 202 with the run. An unknown job returns 404 `UNKNOWN_JOB` with `details.jobs`.
+Queues a job. `job` is one of `reconcile`, `day_close`, `month_close`, `forecast`, `anomaly_check`, `replenishment`, `briefing` or `nightly`. `nightly` runs `day_close`, `forecast`, `anomaly_check`, `replenishment` and `briefing` in that order and stops at the first failure. The scheduler picks it up within a few seconds. Returns 202 with the run. An unknown job returns 404 `UNKNOWN_JOB` with `details.jobs`.
 
 ```json
 {
@@ -74,7 +74,7 @@ The most recent runs first, `limit` defaults to 50 and is capped at 200. This en
 
 ```json
 {"results": [{"run_id": "0b6f…", "job": "nightly", "status": "DONE", "message": "day_close: …", "...": "..."}],
- "jobs": ["briefing", "day_close", "forecast", "month_close", "nightly", "reconcile", "replenishment"]}
+ "jobs": ["anomaly_check", "briefing", "day_close", "forecast", "month_close", "nightly", "reconcile", "replenishment"]}
 ```
 
 ### `GET /jobs/runs/{run_id}`
@@ -226,9 +226,31 @@ Creates or replaces the policy for one branch and category. Returns the saved ro
 {"branch_id": "BR-04", "category_id": "9d2e…", "service_level": "0.975", "review_days": 2}
 ```
 
-## Deferred: anomalies
+## Sales alerts
 
-`GET /anomalies?branch_id=&status=OPEN` lists SKUs that sold below `units_low` two days in a row. `PATCH /anomalies/{id}` with `{"status": "CHECKED"}` or `{"status": "DISMISSED"}` closes one. The `sales_anomaly` table exists. J4 and these endpoints are built only if time allows.
+J4 `anomaly_check` runs in the nightly chain after the forecast. It flags a branch and SKU that sold below the forecast's `units_low` on both of the last two days (yesterday and the day before). Each day is judged against the latest finished forecast made before that day (`data_cutoff` earlier than the day). A day without sales counts as 0 units. A forecast with `units_low` 0 expects nothing and never raises an alert. Closed branches are skipped. One alert is written per pair for yesterday. `days_below` counts the days in a row below the band, back from yesterday, up to 7. A rerun for the same day updates an `OPEN` alert and leaves a `CHECKED` or `DISMISSED` one alone, so it never duplicates or reopens one.
+
+### `GET /anomalies?branch_id=&status=OPEN`
+
+`status` defaults to `OPEN`. Other values are `CHECKED` and `DISMISSED`. Without `branch_id`, it lists every branch the caller can see (all of them for HQ, the token's branches for a manager). Newest `sale_date` first, then the longest run of days below. Paginated with `?page=&page_size=`. `name` is the product name. `expected_low` is the forecast's `units_low` for that day.
+
+```json
+{
+  "results": [
+    {"anomaly_id": "3f8c…", "run_id": "7a2d…", "branch_id": "BR-04", "sku": "COKE-330", "name": "Coca-Cola 330 ml",
+     "sale_date": "2026-11-29", "actual_units": 1, "expected_low": "6.40", "days_below": 3, "status": "OPEN"}
+  ],
+  "count": 4
+}
+```
+
+### `PATCH /anomalies/{id}`
+
+```json
+{"status": "CHECKED"}
+```
+
+`status` is `CHECKED` (the manager looked and fixed or explained it) or `DISMISSED` (not a problem). Any other value is a 400. A manager can only close alerts for their own branches (403). Returns 200 with the alert in the shape above. An unknown id returns 404 `NOT_FOUND`.
 
 ## Events
 

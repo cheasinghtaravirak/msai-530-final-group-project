@@ -908,7 +908,7 @@ flowchart TB
 
 The nightly pipeline is one function, `run_nightly()`, that calls J2 → J3 → J4 → J5 → J7 in order and stops at the first failure (the J3 fallback rule in [11.2](#112-when-a-component-is-down) still applies). J7 runs last, so an LLM problem can never block reports, forecasts or recommendations. Each run is logged in a `job_run (run_id, job, started_at, finished_at, status, message)` table.
 
-**On demand.** `POST /jobs/{job}/run` (HQ only; `job` is one of `reconcile`, `day_close`, `month_close`, `forecast`, `replenishment`, `briefing`, `nightly`) runs a job immediately, and `GET /jobs/runs` shows recent runs. The HQ dashboard has a "Run now" button. The demo needs this, because nobody can wait until 00:30.
+**On demand.** `POST /jobs/{job}/run` (HQ only; `job` is one of `reconcile`, `day_close`, `month_close`, `forecast`, `anomaly_check`, `replenishment`, `briefing`, `nightly`) runs a job immediately, and `GET /jobs/runs` shows recent runs. The HQ dashboard has a "Run now" button. The demo needs this, because nobody can wait until 00:30.
 
 **Late data.** Every fact insert marks its `(branch_id, sale_date)` dirty, so a sale that arrives a week late still updates the right day and its month. `FINAL` only means "past the usual late window". A final day can still be restated, and restated days are logged.
 
@@ -1112,7 +1112,7 @@ The deadline is **4 December 2026**. Everything in this document stays as the de
 | **Must work live** | Login with role-based menus · POS sale and whole-order refund · stock deducted through `order.completed` · stock screen with movement history · daily, monthly, cross-branch and company reports · forecast vs actual chart · reorder suggestion → approve → purchase order → goods receipt · J1 reconciliation · "Run now" job buttons · failure demo: stop Inventory, sell, restart, stock catches up (consumer lag visible in `kafka-ui`) · cross-database access refused by Postgres |
 | **Build next, once the must-work items run (about Nov 30)** | J7 LLM morning briefing card (branch and company) · "Why?" explanation on recommendations · template fallback when the LLM is unavailable (show this live as a failure demo: blank the Claude token) |
 | **Seeded, minimal or no UI** | Suppliers and supplier terms, stock policies, most user and branch admin (only a branch list and a create form) |
-| **Deferred: in the design, built only if time allows** | Inter-branch transfers and TRANSFER recommendations · J4 anomaly check and the sales alerts screen · CSV export · switching between several roles · holiday multiplier and the region-average forecast fallback · "Ask your data" LLM chat |
+| **Deferred: in the design, built only if time allows** | Inter-branch transfers and TRANSFER recommendations · CSV export · switching between several roles · holiday multiplier and the region-average forecast fallback · "Ask your data" LLM chat |
 
 Deferred items are still presented as part of the architecture. The slides say which parts are built.
 
