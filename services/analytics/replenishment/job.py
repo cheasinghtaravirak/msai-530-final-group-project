@@ -26,7 +26,7 @@ from django.utils import timezone
 from forecasting.engine import BAND_Z
 from forecasting.job import load_series
 from forecasting.models import DemandForecast, ForecastRun
-from reporting.models import DimProduct, StockCurrent
+from reporting.models import DimBranch, DimProduct, StockCurrent
 
 from .models import Recommendation, StockPolicy, SupplierTerms
 
@@ -106,9 +106,13 @@ def run_replenishment(today: date | None = None) -> str:
     category = dict(DimProduct.objects.values_list("sku", "category_id"))
     policies = {(p.branch_id, p.category_id): p for p in StockPolicy.objects.all()}
     stock = {(s.branch_id, s.sku): s for s in StockCurrent.objects.all()}
+    closed = set(DimBranch.objects.filter(status="CLOSED").values_list("branch_id", flat=True))
 
     new, skipped = [], defaultdict(int)
     for (branch_id, sku), (daily_mid, sigma_day) in inputs.items():
+        if branch_id in closed:
+            skipped["branch closed"] += 1
+            continue
         term = terms.get(sku)
         if term is None:
             skipped["no supplier"] += 1

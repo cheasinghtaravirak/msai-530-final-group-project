@@ -1,6 +1,6 @@
 from django.db import transaction
 from django.utils import timezone
-from reporting.models import DimProduct
+from reporting.models import DimBranch, DimProduct
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -9,7 +9,7 @@ from retail_common.api import ApiError
 from retail_common.auth import BRANCH_MANAGER, HQ_ADMIN, HasRole, require_branch_access
 from retail_common.events import publish_event
 
-from .models import Decision, Recommendation
+from .models import Decision, Recommendation, SupplierTerms
 
 ROLES = (HQ_ADMIN, BRANCH_MANAGER)
 
@@ -57,8 +57,21 @@ class RecommendationListView(APIView):
 
 class DecisionBody(serializers.Serializer):
     outcome = serializers.ChoiceField(Decision.Outcome.values)
-    final_qty = serializers.IntegerField(min_value=1, required=False)
+    final_qty = serializers.IntegerField(min_value=1, max_value=100_000, required=False)
     note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+
+
+def require_supplier_terms(sku: str, qty: int) -> None:
+    terms = SupplierTerms.objects.filter(pk=sku).first()
+    if terms is None:
+        return
+    if qty % terms.pack_size:
+        message = f"Order in packs of {terms.pack_size}"
+    elif qty < terms.min_order_qty:
+        message = f"The supplier's minimum order is {terms.min_order_qty}"
+    else:
+        return
+    raise ApiError("VALIDATION_ERROR", message, details={"final_qty": [message]})
 
 
 class DecisionView(APIView):
@@ -86,6 +99,11 @@ class DecisionView(APIView):
                 final_qty = rec.suggested_qty
             elif outcome == Decision.Outcome.REJECTED:
                 final_qty = 0
+            else:
+                require_supplier_terms(rec.sku, final_qty)
+            closed = DimBranch.objects.filter(pk=rec.branch_id, status="CLOSED").exists()
+            if closed and outcome != Decision.Outcome.REJECTED:
+                raise ApiError("BRANCH_CLOSED", f"Branch {rec.branch_id} is closed", status=status.HTTP_409_CONFLICT)
 
             decision = Decision.objects.create(
                 recommendation=rec,
