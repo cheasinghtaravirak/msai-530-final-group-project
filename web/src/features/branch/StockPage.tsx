@@ -43,6 +43,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
 
 function StockBadge({ row }: { row: StockRow }) {
   if (row.on_hand < 0) return <Badge color="red">Negative</Badge>;
+  if (row.on_hand === 0) return <Badge color="red">Out of stock</Badge>;
   if (row.low) return <Badge color="yellow">Low</Badge>;
   return null;
 }
