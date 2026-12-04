@@ -18,7 +18,7 @@ The **Phase** column says which phase of the implementation plan built the endpo
 |---|---|---|
 | `GET /health` | 1 (built) | none |
 | `GET /refs/branches` | 1 (built) | `HQ_ADMIN`, `BRANCH_MANAGER` |
-| `GET /stock?branch_id=&sku=&q=&low_only=&negative_only=` | 3 (built) | `BRANCH_MANAGER` |
+| `GET /stock?branch_id=&sku=&q=&low_only=&negative_only=` | 3 (built) | `BRANCH_MANAGER`, `CASHIER` (the till reads the count to cap the quantity) |
 | `GET /stock/{branch_id}/{sku}/movements` | 3 (built) | `BRANCH_MANAGER` |
 | `POST /adjustments` | 3 (built) | `BRANCH_MANAGER` |
 | `POST /receipts` | 3 ad hoc, 4 against a PO (built) | `BRANCH_MANAGER` |

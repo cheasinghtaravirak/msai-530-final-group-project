@@ -41,4 +41,34 @@ const order = { order_id: "order-1", total_amount: "1.70" } as Extract<Sale, { s
 const receipt = saleReducer(retried, { type: "succeeded", order, replayed: true });
 assert.equal(receipt.step === "receipt" && receipt.replayed, true, "a retry that finds the sale shows its receipt");
 
+const qtyOf = (sale: Sale) => (sale.step === "cart" ? sale.lines[0].qty : null);
+const two = { ...cola, onHand: 2 };
+const capped = run(
+  IDLE,
+  { type: "add", line: two, newOrderId: "order-3" },
+  { type: "add", line: two, newOrderId: "order-3" },
+  { type: "add", line: two, newOrderId: "order-3" },
+  { type: "set_qty", sku: cola.sku, qty: 3 },
+);
+assert.equal(qtyOf(capped), 2, "the quantity stops at the count on hand");
+assert.equal(saleReducer(IDLE, { type: "add", line: { ...cola, onHand: 0 }, newOrderId: "order-3" }), IDLE);
+const unknown = run(
+  IDLE,
+  { type: "add", line: cola, newOrderId: "order-3" },
+  { type: "set_qty", sku: cola.sku, qty: 9 },
+);
+assert.equal(qtyOf(unknown), 9, "an unknown count leaves the check to the server");
+const short = run(
+  unknown,
+  { type: "tender", tender: { method: "CARD" } },
+  { type: "submit" },
+  {
+    type: "failed",
+    failure: { kind: "item", sku: cola.sku, message: "Only 4", outOfStock: true },
+    stock: [{ sku: cola.sku, on_hand: 4 }],
+  },
+);
+assert.equal(qtyOf(saleReducer(short, { type: "set_qty", sku: cola.sku, qty: 10 })), 9, "a refusal sets the cap");
+assert.equal(qtyOf(saleReducer(short, { type: "set_qty", sku: cola.sku, qty: 8 })), 8, "lowering is still allowed");
+
 console.log("sale reducer: all checks passed");

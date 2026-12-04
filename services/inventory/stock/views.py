@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from retail_common.api import ApiError, Pagination
-from retail_common.auth import BRANCH_MANAGER, HasRole, IsInternalService
+from retail_common.auth import BRANCH_MANAGER, CASHIER, HasRole, IsInternalService
 from retail_common.models import SKU_MAX_LENGTH
 
 from .ledger import Cause, InsufficientStock, deduct_sale, locked_on_hand, move_stock
@@ -59,7 +59,8 @@ class StockQuery(serializers.Serializer):
 
 
 class StockView(APIView):
-    permission_classes = [HasRole(BRANCH_MANAGER, branch_from="branch_id")]
+    # A cashier reads the count so the till can stop at it.
+    permission_classes = [HasRole(BRANCH_MANAGER, CASHIER, branch_from="branch_id")]
 
     def get(self, request):
         query = StockQuery(data=request.query_params)
