@@ -377,7 +377,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 
 ## 12. Phase 6: Presentation (Dec 3–4)
 
-- [x] Slides, following the brief's submission list (`docs/presentation/works-on-my-container.pptx`: 18 slides and 3 backup slides):
+- [x] Slides, following the brief's submission list (`docs/presentation/works-on-my-container.pptx`: 13 slides and 6 appendix slides):
   1. Problem and scope (Option A, what's deferred and why)
   2. Architecture diagram (§2)
   3. Task 1: services and what was merged or split (§4)
