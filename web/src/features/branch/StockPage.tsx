@@ -31,12 +31,12 @@ const COLUMNS = ["SKU", "Name", "On hand", "On order", "Status", ""];
 const FILTERS = [
   { value: "all", label: "All" },
   { value: "low", label: "Low" },
-  { value: "negative", label: "Negative" },
+  { value: "out", label: "Out of stock" },
 ];
 const FILTER_PARAM: Record<string, Record<string, string>> = {
   all: {},
   low: { low_only: "true" },
-  negative: { negative_only: "true" },
+  out: { out_of_stock_only: "true" },
 };
 const REFRESH_MS = 5000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
@@ -67,7 +67,7 @@ export function StockPage() {
 
 function BranchStock({ branchId }: { branchId: string }) {
   const [params, setParams] = useSearchParams();
-  const filter = params.get("filter") === "low" || params.get("filter") === "negative" ? params.get("filter")! : "all";
+  const filter = params.get("filter") === "low" || params.get("filter") === "out" ? params.get("filter")! : "all";
   const [search, setSearch] = useState("");
   const [q] = useDebouncedValue(search.trim(), 300);
   const [page, setPage] = useState(1);

@@ -139,7 +139,7 @@ def test_a_refund_puts_the_stock_back_and_bumps_the_version():
     assert [e["version"] for e in stock_events(COLA)] == [1, 2]
 
 
-def test_stock_list_filters_low_and_negative(manager):
+def test_stock_list_filters_low_and_out_of_stock(manager):
     move_stock(BRANCH, COLA, settings.LOW_STOCK_THRESHOLD + 1, Cause("ADJUST", str(uuid.uuid4()), 1), "2026-11-26")
     move_stock(BRANCH, BREAD, -1, Cause("ADJUST", str(uuid.uuid4()), 1), "2026-11-26")
 
@@ -148,7 +148,11 @@ def test_stock_list_filters_low_and_negative(manager):
 
     assert skus() == [BREAD, COLA]
     assert skus(low_only="true") == [BREAD]
-    assert skus(negative_only="true") == [BREAD]
+    assert skus(out_of_stock_only="true") == [BREAD]
+    move_stock(BRANCH, BREAD, 1, Cause("ADJUST", str(uuid.uuid4()), 1), "2026-11-26")
+    assert skus(out_of_stock_only="true") == [BREAD], "a count of zero is out of stock"
+    move_stock(BRANCH, BREAD, 1, Cause("ADJUST", str(uuid.uuid4()), 1), "2026-11-26")
+    assert skus(out_of_stock_only="true") == []
     assert skus(q="cola") == [COLA]
     assert manager.get("/stock", {"branch_id": BRANCH, "sku": COLA}).json()["results"] == [
         {"sku": COLA, "name": "Test cola", "on_hand": 6, "on_order": 0, "low": False}

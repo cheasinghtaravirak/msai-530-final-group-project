@@ -18,7 +18,7 @@ The **Phase** column says which phase of the implementation plan built the endpo
 |---|---|---|
 | `GET /health` | 1 (built) | none |
 | `GET /refs/branches` | 1 (built) | `HQ_ADMIN`, `BRANCH_MANAGER` |
-| `GET /stock?branch_id=&sku=&q=&low_only=&negative_only=` | 3 (built) | `BRANCH_MANAGER`, `CASHIER` (the till reads the count to cap the quantity) |
+| `GET /stock?branch_id=&sku=&q=&low_only=&out_of_stock_only=` | 3 (built) | `BRANCH_MANAGER`, `CASHIER` (the till reads the count to cap the quantity) |
 | `GET /stock/{branch_id}/{sku}/movements` | 3 (built) | `BRANCH_MANAGER` |
 | `POST /adjustments` | 3 (built) | `BRANCH_MANAGER` |
 | `POST /receipts` | 3 ad hoc, 4 against a PO (built) | `BRANCH_MANAGER` |
@@ -41,7 +41,7 @@ Debug view of the `branch_ref` copy fed by `branch.upserted`: `{"results": [{"br
 | `sku` | Only this SKU. |
 | `q` | SKU code or name contains this text, case-insensitive. |
 | `low_only=true` | Only rows with `on_hand <= LOW_STOCK_THRESHOLD`. The threshold is the shared `LOW_STOCK_THRESHOLD` setting (retail_common), read from the environment, 5 by default; the AI analyst counts "running low" with the same one. |
-| `negative_only=true` | Only rows with `on_hand < 0`. |
+| `out_of_stock_only=true` | Only rows with `on_hand <= 0`: nothing left to sell. The branch dashboard's "Out of stock" count and the Stock page's filter use it. |
 
 ```json
 {"results": [{"sku": "COKE-330", "name": "Coca-Cola 330 ml", "on_hand": 42, "on_order": 48, "low": false}], "count": 1}

@@ -383,7 +383,7 @@ def branch_page(scope: Scope, branch_id: str) -> BranchPage:
                 now and Decimal(now["avg_basket"]), before and Decimal(before["avg_basket"])
             ),
         },
-        "stock": {k: stock_now[k] for k in ("low_threshold", "running_low", "below_zero")},
+        "stock": {k: stock_now[k] for k in ("low_threshold", "running_low", "out_of_stock")},
         "reorders": {
             "pending": pending["pending"],
             "top": [{k: r[k] for k in ("sku", "name", "suggested_qty")} for r in pending["largest"][:3]],
@@ -612,7 +612,7 @@ DATE = "YYYY-MM-DD"
 TOOLS = {
     "dashboard": Tool(dashboard, "The user's own dashboard page, with its figures exactly as the page shows them. Call "
                       "this first for 'my dashboard', today so far, the last 30 days, this month vs last, how many "
-                      "products are running low or below zero, reorder suggestions waiting, open sales alerts, the "
+                      "products are running low or out of stock, reorder suggestions waiting, open sales alerts, the "
                       "morning briefing, and, for head office, branch revenue, orders, average basket, growth vs last "
                       "year, stock-out days, open branches and best sellers for a month. A branch manager gets one "
                       "branch (pass branch_id when they manage several). Head office with no branch_id gets the "

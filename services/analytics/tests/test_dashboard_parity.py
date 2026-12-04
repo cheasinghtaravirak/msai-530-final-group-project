@@ -187,7 +187,7 @@ def test_month_vs_last_card():
 
 def test_stock_card():
     stock = card("stock")
-    assert stock == {"low_threshold": 5, "running_low": 2, "below_zero": 1}  # on hand -1, 5 (at the threshold) and 12
+    assert stock == {"low_threshold": 5, "running_low": 2, "out_of_stock": 1}  # on hand -1, 5 (at the threshold) and 12
     tool = analyst.stock(MANAGER)
     assert {k: tool[k] for k in stock} == stock
 

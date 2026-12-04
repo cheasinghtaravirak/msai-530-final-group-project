@@ -261,7 +261,7 @@ function MonthVsLast({ branchId }: { branchId: string }) {
   );
 }
 
-function useStockCount(branchId: string, flag: "low_only" | "negative_only") {
+function useStockCount(branchId: string, flag: "low_only" | "out_of_stock_only") {
   return useQuery({
     queryKey: ["stock-count", branchId, flag],
     queryFn: () => {
@@ -274,10 +274,10 @@ function useStockCount(branchId: string, flag: "low_only" | "negative_only") {
 
 function StockAlerts({ branchId }: { branchId: string }) {
   const low = useStockCount(branchId, "low_only");
-  const negative = useStockCount(branchId, "negative_only");
+  const out = useStockCount(branchId, "out_of_stock_only");
   const rows = [
     { label: "Running low", query: low, filter: "low", color: "orange.7" },
-    { label: "Below zero", query: negative, filter: "negative", color: "red.7" },
+    { label: "Out of stock", query: out, filter: "out", color: "red.7" },
   ];
 
   return (
