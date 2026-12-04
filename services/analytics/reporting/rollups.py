@@ -1,6 +1,6 @@
 import calendar
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import connection, transaction
 from django.db.models import Count, Q, Sum
@@ -19,6 +19,7 @@ from .models import (
 )
 
 FINAL_AFTER_DAYS = 3
+CENT = Decimal("0.01")
 SALE_ORDERS = Count("order_id", distinct=True, filter=Q(entry_type=FactSalesLine.EntryType.SALE))
 
 
@@ -169,7 +170,16 @@ def daily_sales(branch_id: str | None, first: date, last: date, today: date) -> 
     ]
 
 
-def monthly_sales(branch_id: str | None, first: str, last: str) -> list[dict]:
+def closed_days(month: str, today: date) -> int:
+    """Days of a YYYY-MM month that agg_sales_monthly covers: all of a past month, up to yesterday for the
+    current one, none for a future one. BranchDashboard.tsx still carries its own copy of this rule."""
+    first, last = month_bounds(month)
+    if today < first:
+        return 0
+    return last.day if today > last else (today - first).days
+
+
+def monthly_sales(branch_id: str | None, first: str, last: str, today: date) -> list[dict]:
     """One row per YYYY-MM month from agg_sales_monthly, newest first. That table holds closed days only,
     so the current month runs to yesterday. branch_id None is the company, as ALL: the sum of the branches."""
     months = AggSalesMonthly.objects.filter(month__range=(first, last))
@@ -194,6 +204,8 @@ def monthly_sales(branch_id: str | None, first: str, last: str) -> list[dict]:
             "orders": r["orders"],
             "avg_basket": f"{basket(r['revenue'], r['orders']):.2f}",
             "status": Status.PROVISIONAL if r["provisional"] else Status.FINAL,
+            "closed_days": (days := closed_days(r["month"], today)),
+            "revenue_per_day": f"{(r['revenue'] / days).quantize(CENT, ROUND_HALF_UP)}" if days else None,
         }
         for r in rows
     ]

@@ -83,7 +83,7 @@ class SalesReportView(APIView):
         if params["grain"] == "day":
             rows = daily_sales(branch_id, *day_range(params, today), today)
         else:
-            rows = monthly_sales(branch_id, *month_range(params, today))
+            rows = monthly_sales(branch_id, *month_range(params, today), today)
         return Response({"results": rows, "count": len(rows)})
 
 

@@ -3,6 +3,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from reporting import views
 from reporting.models import AggSalesDaily, AggSalesMonthly, DimBranch, DimProduct, FactStockDaily
 from rest_framework.test import APIClient
 
@@ -56,6 +57,22 @@ def test_compare_adds_growth_vs_last_year_and_stockout_days():
     assert hq.get("/reports/branches/compare", {"month": "2023-03"}).json()["results"][0]["growth_vs_last_year"] is None
     assert hq.get("/reports/branches/compare", {"month": "2024-13"}).status_code == 400
     assert client_for(BRANCH_MANAGER, BRANCH).get("/reports/branches/compare").status_code == 403
+
+
+def test_month_rows_say_how_many_closed_days_they_cover_and_the_revenue_per_day(monkeypatch):
+    month("2024-02", "1160.00", 90)
+    month(MONTH, "1080.00", 100)
+    month("2024-04", "0.00", 0)  # a stray row for a month that has not started
+    monkeypatch.setattr(views.timezone, "localdate", lambda: date(2024, 3, 4))
+
+    rows = client_for(HQ_ADMIN).get("/reports/sales", {"branch_id": BRANCH, "grain": "month", "from": "2024-02",
+                                                       "to": "2024-04"}).json()["results"]  # fmt: skip
+
+    assert [(r["period"], r["closed_days"], r["revenue_per_day"]) for r in rows] == [
+        ("2024-04", 0, None),
+        ("2024-03", 3, "360.00"),  # March 1 to 3: the month runs to yesterday
+        ("2024-02", 29, "40.00"),  # 2024 is a leap year
+    ]
 
 
 def test_top_skus_ranks_by_revenue_and_keeps_managers_to_their_branch():

@@ -68,6 +68,9 @@ EVENT_HANDLER_MODULES: list[str] = []  # modules that register @handles function
 JWT_PUBLIC_KEY = base64.b64decode(os.environ.get("JWT_PUBLIC_KEY_B64", "")).decode()
 SERVICE_TOKEN = os.environ.get("SERVICE_TOKEN", "")
 
+# Inventory's Stock page and Analytics' AI analyst count "running low" with the same threshold.
+LOW_STOCK_THRESHOLD = int(os.environ.get("LOW_STOCK_THRESHOLD", "5"))
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
