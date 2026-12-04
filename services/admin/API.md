@@ -50,6 +50,6 @@ A user is `{"user_id", "email", "full_name", "status", "roles", "created_at"}`, 
 
 - `GET /users` returns `{"results": [], "count": n}`, not paginated. `?q=` matches part of the email or full name.
 - `POST /users {"email", "full_name", "password"}` creates an `ACTIVE` user. Emails are stored lower-case and must be unique. Passwords have at least 8 characters.
-- `PATCH /users/{id}` takes any of `full_name`, `status` (`ACTIVE` or `DISABLED`) and `password`. The email never changes.
+- `PATCH /users/{id}` takes any of `full_name`, `status` (`ACTIVE` or `DISABLED`) and `password`. The email never changes. Setting your own account to `DISABLED` returns 409 `CANNOT_DISABLE_SELF`.
 - `POST /users/{id}/roles {"role_code": "CASHIER", "branch_id": "BR-01"}` grants a role. `BRANCH_MANAGER` and `CASHIER` need an open branch; `HQ_ADMIN` takes `branch_id: null`. Granting a role the user already holds returns the existing grant with 200 instead of 201, so the seed can re-run.
-- `DELETE /users/{id}/roles/{grant_id}` revokes the grant (sets `revoked_at`) and returns 204.
+- `DELETE /users/{id}/roles/{grant_id}` revokes the grant (sets `revoked_at`) and returns 204. Revoking your own `HQ_ADMIN` grant returns 409 `CANNOT_REVOKE_OWN_ADMIN`. Only an HQ admin can do either, so the last HQ admin can never be locked out.
