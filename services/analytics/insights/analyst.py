@@ -18,8 +18,9 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from itertools import pairwise
+from typing import Literal, TypedDict
 
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, create_sdk_mcp_server, query, tool
 from django.conf import settings
@@ -29,8 +30,12 @@ from django.db.models.functions import Coalesce, ExtractIsoWeekDay
 from forecasting.models import DemandForecast, ForecastRun, SalesAnomaly
 from replenishment.models import Recommendation
 from reporting.models import DimBranch, DimProduct, FactSalesLine, StockCurrent
+from reporting.rollups import branch_compare, daily_sales, month_bounds, monthly_sales, top_skus
+from reporting.views import MONTH
 
+from .briefing import stored_briefing
 from .llm import allowed_numbers, numbers_in
+from .models import COMPANY_BRANCH_ID
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +61,13 @@ class Scope:
                 raise ValueError(f"No access to branch {branch_id}")
             return [branch_id]
         return None if self.branch_ids is None else sorted(self.branch_ids)
+
+    def label(self, branch_id: str | None) -> str:
+        """Whose figures a result holds."""
+        ids = self.branches(branch_id)
+        if ids is None:
+            return "all branches"
+        return ids[0] if len(ids) == 1 else f"{', '.join(ids)} combined"
 
 
 def money(value) -> str:
@@ -287,6 +299,148 @@ def sales_alerts(scope: Scope, branch_id: str | None = None) -> dict:
     }
 
 
+class BranchPage(TypedDict):
+    """BranchDashboard.tsx, card by card; each card's figures come from the function its endpoint calls."""
+
+    page: Literal["branch"]
+    scope: dict
+    today: dict
+    last_30_days: dict
+    month_vs_last: dict
+    stock: dict
+    reorders: dict
+    sales_alerts: dict
+    briefing: dict | None
+
+
+class CompanyPage(TypedDict):
+    """HqDashboard.tsx for one month."""
+
+    page: Literal["company"]
+    scope: dict
+    open_branches: int
+    total_branches: int
+    revenue: str
+    orders: int
+    branches: list[dict]
+    best_sellers: list[dict]
+    briefing: dict | None
+
+
+def one_decimal(value: Decimal) -> str:
+    return str(value.quantize(Decimal("0.1"), ROUND_HALF_UP))
+
+
+def change_pct(now: Decimal | None, before: Decimal | None) -> str | None:
+    """The page's <Change>: (now / before - 1) * 100 at one decimal."""
+    return None if now is None or not before else one_decimal((now / before - 1) * 100)
+
+
+def per_day(row: dict | None) -> Decimal | None:
+    return Decimal(row["revenue"]) / row["closed_days"] if row and row["closed_days"] else None
+
+
+def briefing_card(branch_id: str, today: date) -> dict | None:
+    if (b := stored_briefing(branch_id, today)) is None:
+        return None
+    return {"date": today.isoformat(), "status": b.status, **(b.output_json or {}), "inputs": b.input_json}
+
+
+def branch_page(scope: Scope, branch_id: str) -> BranchPage:
+    today = scope.today
+    first = today - timedelta(days=29)
+    days = daily_sales(branch_id, first, today, today)  # newest first, today live
+    revenue = {row["period"]: row["revenue"] for row in days}
+    this_month = today.strftime("%Y-%m")
+    last_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    months = {row["period"]: row for row in monthly_sales(branch_id, last_month, this_month, today)}
+    now, before = months.get(this_month), months.get(last_month)
+    stock_now = stock(scope, branch_id)
+    pending = reorders(scope, branch_id)
+    alerts = sales_alerts(scope, branch_id)
+    newest = alerts["newest"][:5]
+    name = DimBranch.objects.filter(branch_id=branch_id).values_list("name", flat=True).first() or ""
+    return {
+        "page": "branch",
+        "scope": {"branch_id": branch_id, "name": name, "as_of": today.isoformat()},
+        "today": {k: days[0][k] for k in ("revenue", "orders", "units", "avg_basket", "status")},
+        "last_30_days": {
+            "date_from": first.isoformat(),
+            "date_to": today.isoformat(),
+            "revenue": money(sum(Decimal(row["revenue"]) for row in days)),
+            "orders": sum(row["orders"] for row in days),
+            # A dict, not a list: the number check lets an answer count up to the longest list's length.
+            "revenue_by_day": {
+                d.isoformat(): revenue.get(d.isoformat(), "0.00")
+                for d in (first + timedelta(days=i) for i in range(30))
+            },
+        },
+        "month_vs_last": {
+            "this_month": now,
+            "last_month": before,
+            "revenue_per_day_change_pct": change_pct(per_day(now), per_day(before)),
+            "avg_basket_change_pct": change_pct(
+                now and Decimal(now["avg_basket"]), before and Decimal(before["avg_basket"])
+            ),
+        },
+        "stock": {k: stock_now[k] for k in ("low_threshold", "running_low", "below_zero")},
+        "reorders": {
+            "pending": pending["pending"],
+            "top": [{k: r[k] for k in ("sku", "name", "suggested_qty")} for r in pending["largest"][:3]],
+        },
+        "sales_alerts": {"open": alerts["open"], "newest": newest, "more": alerts["open"] - len(newest)},
+        "briefing": briefing_card(branch_id, today),
+    }
+
+
+def company_page(scope: Scope, month: str) -> CompanyPage:
+    first, last = month_bounds(month)
+    through = min(last, scope.today - timedelta(days=1))
+    rows = branch_compare(month)
+    statuses = list(DimBranch.objects.values_list("status", flat=True))
+    return {
+        "page": "company",
+        "scope": {
+            "branches": "all",
+            "month": month,
+            "through": through.isoformat() if through >= first else None,
+            "as_of": scope.today.isoformat(),
+        },
+        "open_branches": statuses.count("OPEN"),
+        "total_branches": len(statuses),
+        "revenue": money(sum(Decimal(r["revenue"]) for r in rows)),
+        "orders": sum(r["orders"] for r in rows),
+        "branches": [
+            {
+                **{k: r[k] for k in ("branch_id", "name", "revenue", "orders", "avg_basket", "stockout_days")},
+                "growth_vs_last_year_pct": None
+                if r["growth_vs_last_year"] is None
+                else one_decimal(Decimal(r["growth_vs_last_year"]) * 100),
+                "provisional": r["status"] == "PROVISIONAL",
+            }
+            for r in rows
+        ],
+        "best_sellers": top_skus(None, first, last, 10),
+        "briefing": briefing_card(COMPANY_BRANCH_ID, scope.today),
+    }
+
+
+def dashboard(scope: Scope, branch_id: str | None = None, month: str | None = None) -> BranchPage | CompanyPage:
+    """The user's own dashboard: head office's company page, or one branch's page."""
+    if month is not None and not MONTH.match(month):
+        raise ValueError("month must be YYYY-MM")
+    if branch_id is None and scope.branch_ids is None:
+        return company_page(scope, month or scope.today.strftime("%Y-%m"))
+    if month is not None:
+        raise ValueError("month is for the company page; a branch page is always as of today")
+    if branch_id is None:
+        if len(scope.branch_ids) != 1:
+            raise ValueError(f"You manage {', '.join(sorted(scope.branch_ids))}: pass branch_id")
+        (branch_id,) = scope.branch_ids
+    scope.branches(branch_id)
+    return branch_page(scope, branch_id)
+
+
 def forecast(scope: Scope, branch_id: str, sku: str) -> dict:
     """Expected units per day for the next days from the latest forecast run, with an 80% range."""
     scope.branches(branch_id)
@@ -456,6 +610,17 @@ CHART_SCHEMA = {
 
 DATE = "YYYY-MM-DD"
 TOOLS = {
+    "dashboard": Tool(dashboard, "The user's own dashboard page, with its figures exactly as the page shows them. Call "
+                      "this first for 'my dashboard', today so far, the last 30 days, this month vs last, how many "
+                      "products are running low or below zero, reorder suggestions waiting, open sales alerts, the "
+                      "morning briefing, and, for head office, branch revenue, orders, average basket, growth vs last "
+                      "year, stock-out days, open branches and best sellers for a month. A branch manager gets one "
+                      "branch (pass branch_id when they manage several). Head office with no branch_id gets the "
+                      "company page for a month (default this month, up to yesterday); with a branch_id, that "
+                      "branch's page. Quote its figures, including the change percentages, as given; do not recompute "
+                      "them. For other periods, products, categories, refunds or groupings use sales_history.",
+                      props(branch_id="e.g. BR-01; needed for a manager with several branches",
+                            month="YYYY-MM, company page only; default this month")),
     "list_branches": Tool(list_branches, "Branches the user can see: id, name, region and status (OPEN or CLOSED).",
                           props()),
     "find_products": Tool(find_products, "Find products by name, SKU or category; returns SKU, name, category.",
@@ -527,12 +692,14 @@ class Answer:
 
 
 def system_prompt(scope: Scope) -> str:
-    branches = "every branch" if scope.branch_ids is None else ", ".join(sorted(scope.branch_ids))
+    who = "is head office" if scope.branch_ids is None else f"manages {', '.join(sorted(scope.branch_ids))}"
     return (
         "You are the analyst for a chain of shops, answering a manager's question about sales, stock, branches "
-        f"and products. Today is {scope.today.isoformat()} ({scope.today:%A}). The user can see {branches}. "
+        f"and products. Today is {scope.today.isoformat()} ({scope.today:%A}). The user {who}. "
+        "Questions about the user's dashboard or its cards: call dashboard first. "
         "Get every figure from the tools; never estimate, recall or invent one. For any change, share or average "
-        "use the calculate tool and quote its result. Sales figures for today may still be incomplete. "
+        "a tool does not already return, use the calculate tool and quote its result. "
+        "Sales figures for today may still be incomplete. "
         "If the tools cannot answer, say so in one sentence. Answer in at most 6 short sentences or bullet lines "
         "starting with '- ', plain text, no tables or headings. Write amounts with 2 decimals and dates as YYYY-MM-DD. "
         "When a comparison, trend, breakdown or distribution is clearer as a picture, also call show_chart (or "
@@ -581,6 +748,8 @@ def use_tool(name: str, scope: Scope, args: dict, results: list, charts: list) -
             shown = ", ".join(str(n) for n in sorted(extra)[:10])
             raise ValueError(f"these numbers are in no tool result yet: {shown}. Get them from a tool first.")
         output = spec.run(scope, **given)
+        if "branch_id" in spec.schema["properties"]:
+            output.setdefault("scope", scope.label(given.get("branch_id")))
         if drawn := output.pop("draw", None):
             if len(charts) >= MAX_CHARTS:
                 raise ValueError(f"at most {MAX_CHARTS} charts per answer")
