@@ -1,6 +1,6 @@
 """The analytics-scheduler process (APScheduler). Run exactly one of these.
 
-    python manage.py run_scheduler
+python manage.py run_scheduler
 """
 
 import logging

@@ -36,6 +36,7 @@ flowchart LR
   ANA -->|"S8 generate briefing / explanation"| LLM
 
   ORD -->|"S6 price lookup on cache miss"| CAT
+  ANA -->|"S7 sales summary for J1"| ORD
 
   ADM -.->|events| MQ
   CAT -.->|events| MQ

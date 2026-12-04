@@ -10,26 +10,26 @@ Conventions from `docs/implementation-plan.md` §3 apply to every endpoint:
 - Errors are `{"error": {"code": "...", "message": "...", "details": {}}}`.
 - Calls send `Authorization: Bearer <JWT>`. A manager can act only on branches in their token.
 
-Every change to `stock_level` writes one `stock_movement` row in the same transaction, and publishes `stock.adjusted`. `on_hand` may go negative: a sale is never refused because the count is wrong.
+Every change to `on_hand` writes one `stock_movement` row in the same transaction, and publishes `stock.adjusted`. A purchase order changes only `on_order`: it publishes `stock.adjusted` too, but writes no movement. `on_hand` may go negative: a sale is never refused because the count is wrong.
 
-The **Phase** column says which phase of the implementation plan builds the endpoint. Transfers are deferred (design doc §13.2). Their tables exist, but the endpoints are built only if time allows.
+The **Phase** column says which phase of the implementation plan built the endpoint. Transfers are deferred (design doc §13.2). Their tables exist, but the endpoints are not built.
 
 | Method and path | Phase | Roles |
 |---|---|---|
 | `GET /health` | 1 (built) | none |
 | `GET /refs/branches` | 1 (built) | `HQ_ADMIN`, `BRANCH_MANAGER` |
-| `GET /stock?branch_id=&sku=&q=&low_only=&negative_only=` | 3 | `BRANCH_MANAGER` |
-| `GET /stock/{branch_id}/{sku}/movements` | 3 | `BRANCH_MANAGER` |
-| `POST /adjustments` | 3 | `BRANCH_MANAGER` |
-| `POST /receipts` | 3 ad hoc, 4 against a PO | `BRANCH_MANAGER` |
-| `GET /purchase-orders?branch_id=&status=` | 4 | `BRANCH_MANAGER` |
+| `GET /stock?branch_id=&sku=&q=&low_only=&negative_only=` | 3 (built) | `BRANCH_MANAGER` |
+| `GET /stock/{branch_id}/{sku}/movements` | 3 (built) | `BRANCH_MANAGER` |
+| `POST /adjustments` | 3 (built) | `BRANCH_MANAGER` |
+| `POST /receipts` | 3 ad hoc, 4 against a PO (built) | `BRANCH_MANAGER` |
+| `GET /purchase-orders?branch_id=&status=` | 4 (built) | `BRANCH_MANAGER` |
 | `GET /transfers`, `POST /transfers` | deferred | `BRANCH_MANAGER` |
 | `POST /transfers/{transfer_id}/ship` | deferred | `BRANCH_MANAGER` |
 | `POST /transfers/{transfer_id}/receive` | deferred | `BRANCH_MANAGER` |
 
 ## GET /refs/branches
 
-Debug view of the `branch_ref` copy fed by `branch.upserted`: `{"results": [{"branch_id", "name", "status", "updated_at"}], "count": n}`.
+Debug view of the `branch_ref` copy fed by `branch.upserted`: `{"results": [{"branch_id", "name", "status", "updated_at"}], "count": n}`. Not paginated.
 
 ## GET /stock
 
@@ -72,7 +72,7 @@ The ledger for one SKU at one branch, newest first, paginated:
 
 `reason` is `SALE`, `REFUND`, `RECEIPT`, `ADJUST`, `TRANSFER_OUT` or `TRANSFER_IN`. `source_ref` is the order, receipt or transfer ID. `created_by` is the user for manual changes and `null` for changes made by an event.
 
-`source_ref` and `source_line` name the cause of a movement, and `UNIQUE (source_ref, source_line, branch_id, reason)` lets each cause move stock once. A sale or refund line uses the order ID and its `line_no`. A receipt line uses the receipt ID and its 1-based position. An adjustment gets a fresh UUID and line 1.
+`source_ref` and `source_line` name the cause of a movement, and `UNIQUE (source_ref, source_line, branch_id, reason)` lets each cause move stock once. A sale or refund line uses the order ID and its `line_no`. A receipt line uses the receipt ID and its 1-based position. An adjustment uses its `adjustment_id` and line 1.
 
 ## POST /adjustments
 
@@ -80,7 +80,7 @@ The ledger for one SKU at one branch, newest first, paginated:
 {"adjustment_id": "3f2b…", "branch_id": "BR-04", "sku": "COKE-330", "qty_delta": -3, "note": "Count after breakage"}
 ```
 
-`qty_delta` is non-zero. Writes an `ADJUST` movement, updates `on_hand`, and returns the new stock row with 201, in the `GET /stock` row shape. A SKU that Inventory does not know returns 404 `UNKNOWN_SKU`.
+`qty_delta` is non-zero, from -100000 to 100000. `note` is optional, at most 500 characters. Writes an `ADJUST` movement, updates `on_hand`, and returns the new stock row with 201, in the `GET /stock` row shape. A SKU that Inventory does not know returns 404 `UNKNOWN_SKU`, with the SKU in `details.skus`.
 
 `adjustment_id` is a UUID the client generates once per adjustment and sends again on every retry. It becomes the movement's `source_ref`. A second POST with the same `adjustment_id` writes nothing and returns 200 with the SKU's current stock row, whatever its other fields say, so a retry after a network error never adjusts twice. The same `adjustment_id` at another branch returns 409 `ADJUSTMENT_ID_CONFLICT`.
 
@@ -95,7 +95,8 @@ The ledger for one SKU at one branch, newest first, paginated:
 - `po_id` is `null` or absent for an ad hoc receipt.
 - Against a PO, a receipt may be partial or full. Each line raises `qty_received` on the PO line, raises `on_hand` and lowers `on_order` (never below 0), in one `stock.adjusted` per line. The PO becomes `PARTIAL`, or `RECEIVED` when every line is fully received.
 - Against a PO: an unknown PO or another branch's PO returns 404 `NOT_FOUND`. A `RECEIVED` or `CANCELLED` PO returns 409 `PO_CLOSED`. A SKU that is not on the PO, or more than is left to receive, returns 400 `VALIDATION_ERROR` with `details` keyed by SKU. Nothing is written in those cases.
-- Writes one `RECEIPT` movement per line. A SKU may appear on one line only. `received_by` comes from the token.
+- Writes one `RECEIPT` movement per line. A receipt has 1 to 500 lines, each `qty` from 1 to 100000. A SKU may appear on one line only. `received_by` comes from the token.
+- A SKU that Inventory does not know returns 404 `UNKNOWN_SKU`, with the SKUs in `details.skus`. Nothing is written.
 
 Returns 201:
 
@@ -127,7 +128,7 @@ Returns 201:
 
 ## Transfers (deferred)
 
-`POST /transfers {from_branch_id, to_branch_id, lines: [{sku, qty}]}` creates a transfer in `REQUESTED`. `ship` writes `TRANSFER_OUT` movements at the source and sets `SHIPPED`. `receive` writes `TRANSFER_IN` movements at the destination and sets `RECEIVED`.
+Not built. The design: `POST /transfers {from_branch_id, to_branch_id, lines: [{sku, qty}]}` creates a transfer in `REQUESTED`. `ship` writes `TRANSFER_OUT` movements at the source and sets `SHIPPED`. `receive` writes `TRANSFER_IN` movements at the destination and sets `RECEIVED`.
 
 ## Events
 
@@ -135,7 +136,7 @@ Returns 201:
 |---|---|---|---|
 | `branch.upserted` (E1) | consumes | 1 (built) | Upsert `branch_ref` |
 | `product.upserted` (E2) | consumes | 2 (built) | Upsert `sku_ref`. `active` is `status == "ACTIVE"`. |
-| `order.completed` (E5) | consumes | 3 | One `SALE` movement per line (`-qty`) |
-| `order.refunded` (E6) | consumes | 3 | One `REFUND` movement per line (`+qty`) |
+| `order.completed` (E5) | consumes | 3 (built) | One `SALE` movement per line (`-qty`) |
+| `order.refunded` (E6) | consumes | 3 (built) | One `REFUND` movement per line (`+qty`) |
 | `replenishment.approved` (E8) | consumes | 4 (REORDER, built), deferred (TRANSFER) | REORDER: create a PO with one line and raise `on_order`, publishing `stock.adjusted` with `qty_delta` 0 and `reason` `PURCHASE_ORDER` (no movement is written). TRANSFER is logged and skipped. A repeat is skipped by `recommendation_id`, which is also `UNIQUE`. |
-| `stock.adjusted` (E7) | publishes | 3 | After every stock change. Payload in design doc §6.3. |
+| `stock.adjusted` (E7) | publishes | 3 (built) | After every stock change. Payload in design doc §6.3. |

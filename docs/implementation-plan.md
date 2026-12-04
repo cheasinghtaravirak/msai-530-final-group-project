@@ -34,10 +34,10 @@ On a clean laptop, `docker compose up` followed by `docker compose run --rm seed
 5. A forecast vs actual chart, with the forecast's WAPE next to a naive baseline.
 6. A reorder suggestion with an LLM "Why?" explanation, approved, then turned into a purchase order, then received, after which stock goes up.
 7. The LLM morning briefing on the branch and HQ dashboards.
-8. Failure demos: stop Inventory, sell, restart it, and stock catches up (lag visible in `kafka-ui`). Without the LLM (no Claude token) the briefing falls back to a template.
+8. Failure demos: stop Inventory's consumer (`inventory-worker`), sell, restart it, and stock catches up (lag visible in `kafka-ui`). Without the LLM (no Claude token) the briefing falls back to a template.
 9. The Order service's DB user is refused access to `inventory_db`.
 
-Anything not on this list is a bonus.
+Anything not on this list is a bonus. Two bonuses were built after this plan was written: the AI analyst (design doc §9.5) and the sales alerts job J4 (`anomaly_check`).
 
 ---
 
@@ -103,7 +103,7 @@ group-project/                   # the repo root
 ├── README.md                    # how to run, demo accounts, troubleshooting
 ├── infra/
 │   ├── postgres/init.sh         # 5 DBs, 5 users, REVOKE CONNECT FROM PUBLIC
-│   └── gateway/nginx.conf
+│   └── gateway/default.conf.template   # Nginx config template; the image fills in the DNS resolver at start
 ├── libs/retail_common/          # pip-installable package, owned by M2
 │   ├── pyproject.toml
 │   └── retail_common/
@@ -114,38 +114,46 @@ group-project/                   # the repo root
 │       ├── create_topics.py     # run by kafka-init: creates every topic + DLQ
 │       ├── relay.py             # outbox -> Kafka
 │       ├── consumer.py          # @handles registry, idempotent consumer, DLQ
+│       ├── kafka.py             # producer and consumer settings
+│       ├── context.py           # request ID middleware, JSON log format
 │       ├── management/commands/run_worker.py   # relay + consumer loop
 │       ├── settings_base.py     # shared Django settings
 │       ├── api.py               # error format, ApiError, pagination
 │       ├── health.py            # GET /health view
-│       └── contracts/           # one example JSON file per event (frozen on day 1)
+│       └── testing.py           # pytest setup shared by the services
 ├── services/
-│   ├── admin/                   # Django project: config/ + apps (accounts, branches)
-│   ├── catalog/                 # apps: products, pricing, suppliers
+│   ├── admin/                   # Django project: config/ + app accounts (users, roles, shop, branches)
+│   ├── catalog/                 # app: products (categories, products, SKUs, prices, suppliers)
 │   ├── inventory/               # apps: stock, purchasing, refs
 │   ├── order/                   # apps: sales, caches
 │   └── analytics/               # apps: reporting, forecasting, replenishment, insights, jobs
-│       (each: requirements.txt, manage.py, config/, <apps>/, tests/)
+│       (each: requirements.txt, manage.py, config/, <apps>/, tests/, API.md)
 │   Dockerfile                   # one image recipe for all five (build arg SERVICE)
 ├── web/                         # Vite + React + TS + Mantine
-│   └── src/{api,auth,layouts,features/{hq,branch,pos},components}
+│   └── src/{api,auth,layouts,pages,features/{hq,branch,pos,sales,insights}}
 ├── seed/
 │   ├── seed_reference.py        # branches, users, products, prices, suppliers via the REST APIs
 │   ├── generate_history.py      # 6 months of synthetic sales
-│   └── load_history.py          # bulk insert + run J2/J6 over history
+│   ├── load_history.py          # bulk insert + run J2/J6 over history
+│   └── run_all.py               # what the seed container runs: reference seed, history load, then the nightly job
 ├── scripts/
 │   ├── gen_env.py               # creates .env
 │   ├── makemigrations.sh        # migrations via the service image
 │   ├── smoke.py                 # end-to-end smoke test (§13)
-│   └── demo/                    # helpers: stop/start services, poison message
+│   ├── dod_check.py             # walks definition-of-done items 1–7 (§1)
+│   ├── required_tests.py        # checks that the must-have tests exist (§13)
+│   ├── fake_orders.py           # publishes order.completed events without Order
+│   ├── export_diagrams.py       # design doc Mermaid diagrams -> docs/diagrams/
+│   ├── railway_setup.py         # settings for the Railway deployment (docs/deploy-railway.md)
+│   └── demo/                    # drill.py (failure drills), rebuild_order_cache.sh
 └── docs/                        # design docs, this plan, diagrams, slides
 ```
 
 **One Dockerfile pattern for all services.** The build context is the repo root, so each image can `pip install ./libs/retail_common` and then its own `requirements.txt`. The same image runs `gunicorn` (web) or `python manage.py run_worker` (worker), chosen by the Compose `command`.
 
-**Python dependencies:** `Django 5`, `djangorestframework`, `psycopg[binary]`, `dj-database-url`, `PyJWT[crypto]`, `confluent-kafka`, `httpx`, `gunicorn`, and `pytest-django` for tests. Analytics also needs `pandas`, `statsmodels` and `APScheduler`.
+**Python dependencies:** `Django 5`, `djangorestframework`, `psycopg[binary]`, `dj-database-url`, `PyJWT[crypto]`, `confluent-kafka`, `httpx`, `gunicorn`, and `pytest-django` for tests. Analytics also needs `pandas`, `statsmodels`, `APScheduler` and `claude-agent-sdk`.
 
-**Front-end dependencies:** `react`, `react-router-dom`, `@mantine/core` (+ `@mantine/dates`, `@mantine/notifications`), `@tanstack/react-query`, `recharts`, `jwt-decode`.
+**Front-end dependencies:** `react`, `react-router-dom`, `@mantine/core` (+ `@mantine/hooks`, `@mantine/notifications`), `@tabler/icons-react`, `@tanstack/react-query`, `recharts`, `jwt-decode`.
 
 ---
 
@@ -153,7 +161,7 @@ group-project/                   # the repo root
 
 **Monday morning, all four together, about 2 hours.** These are the only things that block people from each other. Once they're agreed, everyone can build in parallel with mocks.
 
-1. **Event payloads.** One example JSON file per event in `libs/retail_common/contracts/`, copied from design doc §6.3 (E1–E8), with the envelope. Any later change needs a PR reviewed by the producer *and* every consumer.
+1. **Event payloads.** The payload of each event (E1–E8) as listed in design doc §6.3, with the envelope. (The planned folder of example JSON files, `libs/retail_common/contracts/`, was not kept: §6.3 is the contract, and `retail_common/events.py` builds the envelope.) Any later change needs a PR reviewed by the producer *and* every consumer.
 2. **Topic catalogue** (design doc §6.4) as code in `topics.py`.
 3. **JWT claims** (design doc §4.1) and the role codes.
 4. **REST endpoints the front end needs**, with example responses. Each backend owner writes `services/<svc>/API.md` from design doc §4 and §6.2. M1 builds against these with mock data until the real endpoints land.
@@ -192,10 +200,10 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 - [x] `docker-compose.yml`: postgres, kafka (KRaft, heap 512 MB), kafka-init, kafka-ui, gateway, 5 services, 5 workers, analytics-scheduler, web
 - [x] `infra/postgres/init.sh`: 5 databases, 5 users, `REVOKE CONNECT ... FROM PUBLIC`, `GRANT CONNECT` to the owner only
 - [x] `kafka-init` runs `python -m retail_common.create_topics`: every topic from §6.4 with partitions, cleanup policy and retention, plus `<topic>.dlq`. Services start only after `kafka-init` completes (`depends_on: condition: service_completed_successfully`).
-- [x] `infra/gateway/nginx.conf`: `/` → web, `/api/<svc>/` → service with the prefix stripped, `X-Request-ID`
+- [x] `infra/gateway/default.conf.template`: `/` → web, `/api/<svc>/` → service with the prefix stripped, `X-Request-ID`
 - [x] `retail_common`:
-  - [x] `envelope.py`, `topics.py`
-  - [x] `outbox.py`: `Outbox` model; `publish_event(event_type, payload, key)` writes the row inside the caller's transaction
+  - [x] the envelope (`build_envelope` in `events.py`), `topics.py`
+  - [x] outbox: `Outbox` model (`models.py`); `publish_event(event_type, payload, key)` (`events.py`) writes the row inside the caller's transaction
   - [x] relay loop: select unpublished rows in order, produce with `acks=all` + idempotence, set `published_at`
   - [x] `consumer.py`: `ProcessedEvent`, handler registry by event type, one DB transaction per message, offset commit after the transaction commits, 3 attempts then DLQ
   - [x] `run_worker` command: runs the relay and/or consumer depending on settings
@@ -314,7 +322,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 - [x] `GET /forecasts?branch_id=&sku=` (forecast + actuals for the chart)
 - [x] J5 replenishment: formula from §9.3 with a human-readable `reason`; expire old suggestions
 - [x] `GET /recommendations`, `POST /recommendations/{id}/decision` → `decision` + `replenishment.approved` (E8) in one transaction
-- [x] Scheduler: `run_scheduler` with J1 00:15, `run_nightly()` 00:30 (J2 → J3 → J5 → J7), J6 on the 4th; `job_run` logging
+- [x] Scheduler: `run_scheduler` with J1 00:15, the `nightly` job 00:30 (J2 → J3 → J5 → J7; J4 `anomaly_check` was added later, between J3 and J5), J6 on the 4th at 02:00; `job_run` logging
 - [x] `POST /jobs/{job}/run`, `GET /jobs/runs`
 - [x] J1 reconcile with S7 and the timestamp re-read
 - [x] **Nov 30, LLM:**
@@ -369,7 +377,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 
 ## 12. Phase 6: Presentation (Dec 3–4)
 
-- [ ] Slides (about 10–12), following the brief's submission list:
+- [x] Slides, following the brief's submission list (`docs/presentation/works-on-my-container.pptx`: 18 slides and 3 backup slides):
   1. Problem and scope (Option A, what's deferred and why)
   2. Architecture diagram (§2)
   3. Task 1: services and what was merged or split (§4)
@@ -399,7 +407,7 @@ Keep it small and focused on logic the demo depends on. `pytest-django`, run in 
 | Inventory | SALE movement per line; UNIQUE blocks a double deduction; stock can go negative; E8 twice → one PO |
 | Analytics | Fact insert is idempotent; a late event marks its day dirty and J2 recomputes it; reorder formula on a hand-worked example; forecast method chosen by history length; LLM output with an invented number → fallback |
 
-`scripts/required_tests.py` lists the test that covers each line of this table and checks that it exists; `--run` runs them in the service containers.
+`scripts/required_tests.py` lists the test that covers each line of this table (18 requirements) and checks that it exists; `--run` runs them in the service containers. The `retail_common` tests live in `services/admin/tests/test_messaging.py` and run in the admin container.
 
 **Smoke test** `scripts/smoke.py` (runs against the gateway, about 30 seconds): log in as cashier → look up an item → `POST /orders` → poll stock until it drops → poll "today so far" until it includes the sale → refund → poll until stock returns. Run it before every merge to `main` from Phase 3 on.
 
@@ -411,11 +419,11 @@ About 15 minutes in total. Practise with a timer.
 
 | Time | Who | What |
 |---|---|---|
-| 0:00–4:00 | M2, M3, M4 | Slides 1–8: scope, architecture, Tasks 1–5 (a minute or less each), failure handling |
+| 0:00–4:00 | M2, M3, M4 | Slides, parts 1–8 of the list in [§12](#12-phase-6-presentation-dec-34): scope, architecture, Tasks 1–5 (a minute or less each), failure handling |
 | 4:00–5:30 | M1 | **HQ:** log in, company dashboard with the AI briefing, branch comparison |
 | 5:30–7:30 | M1 | **Cashier:** sell at the POS. Switch to `kafka-ui` to show `order.completed` and `stock.adjusted`. **Manager:** stock dropped, "today so far" updated |
 | 7:30–10:00 | M4 | **Manager:** forecast vs actual + WAPE, reorder suggestions, click "Why?", approve. **Inventory:** the PO appears; receive goods; stock rises |
-| 10:00–12:30 | M3 | **Failure:** stop Inventory, sell, show the lag in `kafka-ui`, restart, stock catches up. Blank the Claude token, re-run the briefing, show the fallback. Show `order_svc` refused on `inventory_db` |
+| 10:00–12:30 | M3 | **Failure:** stop `inventory-worker`, sell, show the lag in `kafka-ui`, restart, stock catches up. Blank the Claude token, re-run the briefing, show the fallback. Show `order_svc` refused on `inventory_db` |
 | 12:30–15:00 | All | Trade-offs, what's next, questions |
 
 ---
@@ -438,8 +446,8 @@ About 15 minutes in total. Practise with a timer.
 ## 16. Submission checklist
 
 - [ ] Complete source code (repo link or zip), with a README that runs on a clean machine
-- [ ] Architecture diagrams: services, databases, communication matrix, pipeline (exported from the design doc)
-- [ ] Technical documentation: [design doc](reduced-scope/option-a-staff-app.md), this plan, `API.md` per service
-- [ ] Presentation slides
+- [x] Architecture diagrams: services, databases, communication matrix, pipeline (exported from the design doc to `docs/diagrams/`; the matrix is the table in design doc §6)
+- [x] Technical documentation: [design doc](reduced-scope/option-a-staff-app.md), this plan, `API.md` per service
+- [x] Presentation slides (`docs/presentation/`)
 - [ ] Working system demonstration (live, plus the backup video)
 - [ ] Every member presents a part

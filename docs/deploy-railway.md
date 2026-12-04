@@ -9,10 +9,11 @@ Deployed this way on Nov 29 (Trial plan): every service online, the seed loaded 
 | Topic | Compose | Railway |
 |---|---|---|
 | Host names | `postgres`, `kafka`, `order:8000` | `postgres.railway.internal`, `kafka.railway.internal`, `order.railway.internal:8000` |
-| Files from the repo | mounted (gateway config, `init.sh`, seed) | built into images: `infra/gateway`, `infra/postgres`, and `/seed` in the service image |
+| Files from the repo | built into images, nothing is mounted: `infra/gateway`, `infra/postgres`, and `/seed` in the service image | the same images; the gateway gets `SERVICE_HOST_SUFFIX=.railway.internal` |
 | Secrets | `.env` from `scripts/gen_env.py` | `.env.railway` from `scripts/gen_env.py --deploy`: fresh keys, random passwords for the databases, HQ and the demo users, `DEBUG=0` |
 | LLM | your `CLAUDE_CODE_OAUTH_TOKEN` | `ANTHROPIC_API_KEY`. The claude.ai token is personal; Anthropic does not allow a product others use to run on it |
 | Kafka UI | `localhost:8081` | left out: it has no login |
+| Kafka heap | 512 MB | 256 MB: Railway bills memory used |
 | Failure drills | `scripts/demo/drill.py` | not available: they stop containers with `docker compose` |
 
 ## Steps
@@ -25,7 +26,7 @@ Deployed this way on Nov 29 (Trial plan): every service online, the seed loaded 
    echo "ANTHROPIC_API_KEY=sk-ant-..." >> .env.railway   # optional here; it can also be added in Railway later
    ```
 
-   `gen_env.py` needs the `cryptography` package; the service image has it. With it installed locally, run `python3 scripts/gen_env.py --deploy .env.railway` instead.
+   `gen_env.py` needs the `cryptography` package; the service image has it. With it installed locally, run `python3 scripts/gen_env.py --deploy .env.railway` instead. `docker compose build` needs the local `.env` to exist; without one, build the image with `docker build -f services/Dockerfile --build-arg SERVICE=admin -t retail/admin .`
 
 2. **Generate the settings** for every service:
 
@@ -33,7 +34,7 @@ Deployed this way on Nov 29 (Trial plan): every service online, the seed loaded 
    python3 scripts/railway_setup.py .env.railway    # writes .railway/shared.env and .railway/setup.md
    ```
 
-   `shared.env` holds every secret; git ignores `.railway/`. `setup.md` holds none: each section names a service and gives its source, start command, volume, healthcheck, restart policy and a block of variables for Railway's Raw Editor, where secrets are references such as `${{shared.SERVICE_TOKEN}}`. Rerun it after changing `docker-compose.yml`.
+   `shared.env` holds every secret; git ignores `.railway/`. `setup.md` holds none: each section names a service and gives its source, start command, volume, healthcheck, restart policy and a block of variables for Railway's Raw Editor, where secrets are references such as `${{shared.SERVICE_TOKEN}}`. The script reads `docker compose config`, so it needs Docker. Rerun it after changing `docker-compose.yml`.
 
 3. **Create the Railway project**, then paste `.railway/shared.env` into **Project Settings → Shared Variables → production → `{ }`** (the raw editor) and deploy that change. Add `ANTHROPIC_API_KEY` there too. Not into a service's variables, and not the "Suggested Variables" Railway offers: those are placeholders from `.env.example`.
 
@@ -42,14 +43,14 @@ Deployed this way on Nov 29 (Trial plan): every service online, the seed loaded 
    - `postgres`, `gateway` and `web` build from their own folders: set the root directory as `setup.md` says.
    - `kafka` uses the Docker image `apache/kafka:4.1.0`.
    - Add the volumes for `postgres` and `kafka`. `postgres` keeps its data in a `pgdata` subfolder (`PGDATA`), and `kafka` runs as root (`RAILWAY_RUN_UID=0`) because Railway volumes are root-owned.
-   - The Django services get `PORT=8000`: Railway health-checks the port in `PORT`, and without it the deploy waits on its health check forever. The gateway gets `PORT=80`.
+   - The five Django web services (`admin`, `catalog`, `inventory`, `order`, `analytics`) get `PORT=8000`: Railway health-checks the port in `PORT`, and without it the deploy waits on its health check forever. The gateway gets `PORT=80`.
    - `kafka-init` and `seed` are one-off jobs. They retry on failure and exit when done. Deploy `kafka-init` before the workers so the topics exist.
    - Changes are staged: press Deploy (top left) to apply them, and check that the bar is gone afterwards. Deploying a few services at a time makes a failure easy to find.
    - After their first run, turn off auto-deploy for `kafka-init` and `seed` (Settings → Source → "Auto deploys when pushed to GitHub" → Disable). Otherwise every push to `main` reruns them, and the seed's nightly jobs make about 100 Claude calls each time. Press Redeploy to run one by hand.
 
 5. **Generate a domain for `gateway`** (Settings → Networking). Railway detects port 80.
 
-6. **Seed** once everything is running: deploy the `seed` service. It waits for the gateway and Kafka, loads about 6 months of history, then runs the nightly jobs, including about 100 Claude explanations (allow 15 minutes; about 8 minutes without an API key, when every explanation falls back to the template). Once the key is added, HQ → Scheduled jobs → Run now `briefing` replaces the template text: each run rewrites up to 20 template explanations per branch, largest suggestions first, and the nightly run picks up the rest.
+6. **Seed** once everything is running: deploy the `seed` service. It waits for a login through the gateway and for Analytics to receive the products and supplier terms from Kafka, loads about 6 months of history, then runs the nightly jobs, including about 100 Claude explanations (allow 15 minutes; about 8 minutes without an API key, when every explanation falls back to the template). Once the key is added, HQ → Scheduled jobs → Run now `briefing` replaces the template text: each run writes up to 20 explanations per branch that are missing or still the template, largest suggestions first. A suggestion with no explanation yet gets one on its first "Why?" click.
 
    Without signing in, queue the same run from the `analytics` service's Console tab (wait for the shell prompt before typing; keys typed on the canvas are Railway shortcuts):
 
@@ -57,7 +58,7 @@ Deployed this way on Nov 29 (Trial plan): every service online, the seed loaded 
    python manage.py shell -c "from jobs.models import JobRun as J; J.objects.create(job='briefing', trigger='MANUAL', requested_by='railway-console')"
    ```
 
-7. **Check it** from your machine, with the passwords from `.env.railway`:
+7. **Check it** from your machine, with the passwords from `.railway/shared.env`:
 
    ```bash
    set -a; . .railway/shared.env; set +a      # the passwords, without typing them

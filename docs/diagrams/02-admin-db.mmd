@@ -23,11 +23,12 @@ erDiagram
     string password_hash
     string full_name
     string status "ACTIVE, DISABLED"
+    timestamp created_at
   }
   ROLE_GRANT {
     uuid grant_id PK
     uuid user_id FK
-    string role_code "HQ_ADMIN, BRANCH_MANAGER, CASHIER"
+    string role_code "HQ_ADMIN, BRANCH_MANAGER, CASHIER (CUSTOMER reserved for option B)"
     string branch_id FK "null for HQ_ADMIN"
     timestamp granted_at
     timestamp revoked_at

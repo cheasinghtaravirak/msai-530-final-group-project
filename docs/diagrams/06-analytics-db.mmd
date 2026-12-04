@@ -1,7 +1,7 @@
 erDiagram
-  DIM_BRANCH ||--o{ FACT_SALES_LINE : "sold at"
-  DIM_PRODUCT ||--o{ FACT_SALES_LINE : sold
-  DIM_BRANCH ||--o{ FACT_STOCK_DAILY : "stocked at"
+  DIM_BRANCH ||..o{ FACT_SALES_LINE : "sold at"
+  DIM_PRODUCT ||..o{ FACT_SALES_LINE : sold
+  DIM_BRANCH ||..o{ FACT_STOCK_DAILY : "stocked at"
   FACT_SALES_LINE }o..|| AGG_SALES_DAILY : "summed into"
   AGG_SALES_DAILY }o..|| AGG_SALES_MONTHLY : "summed into"
   DIM_BRANCH {
@@ -21,7 +21,7 @@ erDiagram
     date calendar_date PK
     int iso_week
     int weekday
-    bool is_holiday
+    bool is_holiday "always false, the holiday multiplier is deferred"
   }
   FACT_SALES_LINE {
     uuid order_id PK

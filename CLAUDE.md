@@ -7,16 +7,16 @@ Django microservices (admin, catalog, inventory, order, analytics) + React/Vite 
 ## Running and changing code
 
 - First run: `python scripts/gen_env.py` (needs `cryptography`), then `docker compose up -d --build`. The LLM is Claude via the Agent SDK (`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`); without a token, set `LLM_PROVIDER=fake` in `.env`. Never read or commit `.env`.
-- Code is baked into images, not mounted. After editing a service, rebuild it and its worker: `docker compose up -d --build order order-worker`. A change in `libs/retail_common` needs a rebuild of every service.
+- Code is baked into images, not mounted. After editing a service, rebuild it and its worker: `docker compose up -d --build order order-worker` (admin and catalog have `-relay` instead of `-worker`; analytics also has `analytics-scheduler`). A change in `libs/retail_common` needs a rebuild of every service.
 - Migrations: `scripts/makemigrations.sh <service> [app ...]` (shared lib: `scripts/makemigrations.sh admin retail_common`). Don't run `manage.py makemigrations` locally. Migrations apply on container start.
-- Tests run inside the service container: `docker compose exec <service> pytest`. pytest-django is not installed yet. Add it to `libs/retail_common/pyproject.toml` when writing the first tests.
+- Tests run inside the service container: `docker compose exec <service> pytest` (pytest-django, from `libs/retail_common/pyproject.toml`).
 - Python lint/format: `ruff check . && ruff format --check .` (config in `ruff.toml`; a project hook runs ruff on every edited `.py` file).
-- Web: `npm run typecheck` in `web/`. `npm run dev` (port 5173) proxies `/api` to the gateway, so the stack must be up.
+- Web: `npm run typecheck` and `npm run lint` in `web/`. `npm run dev` (port 5173) proxies `/api` to the gateway, so the stack must be up.
 - The gateway port is `${GATEWAY_PORT:-8080}`. `kafka-init` showing "Exited (0)" is normal.
 
 ## Cross-service rules
 
-- Each service touches only its own database. No cross-service foreign keys: reference by ID, snapshot values that must not change. Never hard-delete; set `status` to CLOSED or DISCONTINUED instead.
+- Each service touches only its own database. No cross-service foreign keys: reference by ID, snapshot values that must not change. Never hard-delete; set `status` to CLOSED, DISCONTINUED or DISABLED instead.
 - Publish events only through `retail_common.events.publish_event(...)` inside the same `transaction.atomic()` as the change. The relay sends them to Kafka. Never produce to Kafka directly.
 - Every new event type needs an entry in `libs/retail_common/retail_common/topics.py`. Topics are not auto-created.
 - Consumers use `@handles("<event>")` in `<app>/handlers.py`, and the module must be listed in `EVENT_HANDLER_MODULES` in the service's `config/settings.py`.

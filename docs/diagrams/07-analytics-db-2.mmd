@@ -1,15 +1,16 @@
 erDiagram
   FORECAST_RUN ||--|{ DEMAND_FORECAST : produces
   FORECAST_RUN ||--o{ SALES_ANOMALY : flags
-  FORECAST_RUN ||--o{ RECOMMENDATION : "basis for"
+  FORECAST_RUN |o--o{ RECOMMENDATION : "basis for"
   RECOMMENDATION ||--o| DECISION : "decided by"
   FORECAST_RUN {
     uuid run_id PK
-    string method "WEEKDAY_AVG, HOLT_WINTERS, FALLBACK"
+    string method "WEEKDAY_AVG, HOLT_WINTERS, FALLBACK (most used in the run)"
     date data_cutoff
     int horizon_days "14"
     string status "RUNNING, DONE, FAILED"
-    decimal wape "error of the previous run"
+    decimal wape "backtest error on the last 14 days of history"
+    decimal baseline_wape "same backtest, same weekday last week"
     timestamp finished_at
   }
   DEMAND_FORECAST {
@@ -17,6 +18,7 @@ erDiagram
     string branch_id PK
     string sku PK
     date target_date PK
+    string method "method used for this branch and SKU"
     decimal units_low
     decimal units_mid
     decimal units_high
@@ -44,10 +46,11 @@ erDiagram
     int lead_time_days
     int pack_size
     int min_order_qty
+    timestamp occurred_at "time of the event that set this row"
   }
   RECOMMENDATION {
     uuid recommendation_id PK
-    uuid run_id FK
+    uuid run_id FK "null if no recent forecast run was usable"
     string branch_id
     string sku
     string type "REORDER, TRANSFER"
@@ -55,6 +58,7 @@ erDiagram
     uuid supplier_id "REORDER only"
     string source_branch_id "TRANSFER only"
     string reason "e.g. 14d demand 42, on hand 6, on order 0"
+    jsonb inputs "the numbers behind the suggestion"
     string status "PENDING, APPROVED, EDITED, REJECTED, EXPIRED"
   }
   DECISION {

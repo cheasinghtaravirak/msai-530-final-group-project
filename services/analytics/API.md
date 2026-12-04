@@ -1,22 +1,22 @@
 # Analytics API
 
-Reports, forecasts, reorder suggestions and LLM briefings (design doc §4.5, §6.2 S5, §9). The web app reaches these through the gateway at `/api/analytics/...`; the paths below are what the service sees after the prefix is stripped.
+Reports, forecasts, sales alerts, reorder suggestions, LLM briefings and the AI analyst (design doc §4.5, §6.2 S5, §9). The web app reaches these through the gateway at `/api/analytics/...`; the paths below are what the service sees after the prefix is stripped.
 
-**Phase** says when an endpoint is built. Until then, the front end uses mock data shaped like the examples here.
+**Phase** says when an endpoint was built. Every endpoint is live except the ones marked Deferred.
 
 | Phase | Meaning |
 |---|---|
-| 1 | Live now |
+| 1 | Skeleton (Nov 23–24) |
 | 3 | Selling and stock (Nov 26–27) |
 | 4 | Reporting and AI (Nov 28–30) |
-| Deferred | Design doc §13.2: built only if time allows |
+| Deferred | Design doc §13.2: in the design, not built |
 
 ## Conventions
 
 - Every request carries `Authorization: Bearer <JWT>`. `HQ_ADMIN` sees every branch. `BRANCH_MANAGER` sees only the branches in its token. Asking for another branch returns 403. `CASHIER` has no Analytics access.
 - JSON fields are `snake_case`. Money is a 2-decimal string (`"3.40"`). Forecast units are decimal strings too (`"12.40"`), because a forecast is not a whole number.
 - Dates are `YYYY-MM-DD` (the branch-local day). Months are `YYYY-MM`. Timestamps are ISO 8601 with the `+07:00` offset.
-- Lists return `{"results": [...], "count": n}`. Long lists take `?page=&page_size=` (default 50, max 500).
+- Lists return `{"results": [...], "count": n}`. `GET /anomalies` takes `?page=&page_size=` (default 50, max 500); the other lists are not paginated.
 - Errors return `{"error": {"code": "...", "message": "...", "details": {}}}`. Common codes: `VALIDATION_ERROR` (400), `NOT_AUTHENTICATED` (401), `PERMISSION_DENIED` (403), `NOT_FOUND` (404), `ALREADY_DECIDED` (409).
 - No trailing slashes.
 - `status` on report rows is `PROVISIONAL` or `FINAL`. A day becomes `FINAL` 3 days after it ends. A month becomes `FINAL` when all its days are. Today is always `PROVISIONAL` and is read live from the facts.
@@ -39,19 +39,20 @@ Reports, forecasts, reorder suggestions and LLM briefings (design doc §4.5, §6
 | `POST /recommendations/{id}/decision` | HQ, manager | 4 |
 | `POST /recommendations/{id}/explain` | HQ, manager | 4 (Nov 30, LLM) |
 | `GET /briefings?branch_id=&date=` | HQ, manager | 4 (Nov 30, LLM) |
-| `GET /stock-policies?branch_id=` | HQ | 4 (seeded, minimal UI) |
-| `PUT /stock-policies` | HQ | 4 (seeded, minimal UI) |
+| `POST /analyst/ask` | HQ, manager | 4 (Nov 30, LLM) |
+| `GET /stock-policies?branch_id=` | HQ | Deferred |
+| `PUT /stock-policies` | HQ | Deferred |
 | `GET /anomalies?branch_id=&status=` | HQ, manager | 4 |
 | `PATCH /anomalies/{id}` | HQ, manager | 4 |
 
-## Phase 1: live now
+## Phase 1: branches and jobs
 
 ### `GET /dims/branches`
 
 Branches as Analytics knows them, copied from `branch.upserted`. A debugging view.
 
 ```json
-{"results": [{"branch_id": "BR-01", "name": "Riverside", "region": "Phnom Penh", "status": "ACTIVE"}], "count": 1}
+{"results": [{"branch_id": "BR-01", "name": "Riverside", "region": "PHNOM_PENH", "status": "OPEN"}], "count": 1}
 ```
 
 ### `POST /jobs/{job}/run`
@@ -89,7 +90,7 @@ One run, same shape as above. 404 `NOT_FOUND` if it doesn't exist. The Jobs page
 |---|---|
 | `scope` | `branch` (default) or `company` |
 | `branch_id` | required when `scope=branch` |
-| `grain` | `day` or `month` |
+| `grain` | required: `day` or `month` |
 | `from`, `to` | inclusive. `YYYY-MM-DD` for `grain=day`, `YYYY-MM` for `grain=month` |
 
 ```json
@@ -161,13 +162,13 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
   "results": [
     {"recommendation_id": "c0a1…", "run_id": "7a2d…", "branch_id": "BR-04", "sku": "COKE-330", "name": "Coca-Cola 330 ml",
      "type": "REORDER", "suggested_qty": 48, "supplier_id": "5f3b…", "source_branch_id": null,
-     "reason": "14d demand 42, safety 9, on hand 6, on order 0, pack 24", "status": "PENDING", "fallback": false}
+     "reason": "14d demand 42.0, safety 9.0, on hand 6, on order 0, pack 24", "status": "PENDING", "fallback": false}
   ],
   "count": 12
 }
 ```
 
-`type` is `REORDER` (with `supplier_id`) or `TRANSFER` (with `source_branch_id`). Transfers are deferred, so the demo shows only reorders. `fallback` is true when the forecast failed and the 28-day average was used instead (design doc §11.2). Those suggestions have `run_id: null`. J5 expires every `PENDING` suggestion before writing new ones, so the list always comes from the latest run.
+`type` is `REORDER` (with `supplier_id`) or `TRANSFER` (with `source_branch_id`). Transfers are deferred: J5 writes only `REORDER` suggestions. `fallback` is true when the forecast failed and the 28-day average was used instead (design doc §11.2). Those suggestions have `run_id: null`. J5 expires every `PENDING` suggestion before writing new ones, so the list always comes from the latest run.
 
 ### `POST /recommendations/{id}/decision`
 
@@ -175,7 +176,7 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
 {"outcome": "EDITED", "final_qty": 36, "note": "Promo ends Friday"}
 ```
 
-`outcome` is `APPROVED`, `EDITED` or `REJECTED`. `final_qty` is required for `EDITED` and defaults to `suggested_qty` for `APPROVED`; a different `final_qty` with `APPROVED` is a 400 (use `EDITED`). `REJECTED` stores `final_qty` 0 and publishes nothing. A manager can only decide for their own branches (403). Returns 201:
+`outcome` is `APPROVED`, `EDITED` or `REJECTED`. `final_qty` is required for `EDITED` and defaults to `suggested_qty` for `APPROVED`; a different `final_qty` with `APPROVED` is a 400 (use `EDITED`). `REJECTED` stores `final_qty` 0 and publishes nothing. A `final_qty` sent in the body is at least 1, and `note` is at most 500 characters. A manager can only decide for their own branches (403). An unknown id returns 404 `NOT_FOUND`. Returns 201:
 
 ```json
 {"recommendation_id": "c0a1…", "outcome": "EDITED", "final_qty": 36, "note": "Promo ends Friday",
@@ -186,7 +187,7 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
 
 ### `POST /recommendations/{id}/explain`
 
-Returns the stored "Why?" explanation. J7 pre-generates them for the 20 largest pending suggestions per branch. If there isn't one yet, it calls the LLM first, which can take up to a minute. If the LLM fails twice, a sentence built in code from the same numbers is returned with `status` `FALLBACK` and `model` `TEMPLATE` (the plain `reason` for suggestions made before J5 stored its numbers). 403 for another branch's manager.
+Returns the stored "Why?" explanation. J7 pre-generates them for the 20 largest pending suggestions per branch. If there isn't one yet, it calls the LLM first, which can take up to a minute per attempt. If the LLM fails twice, a sentence built in code from the same numbers is returned with `status` `FALLBACK` and `model` `TEMPLATE` (the plain `reason` for suggestions made before J5 stored its numbers). 403 for another branch's manager, 404 `NOT_FOUND` for an unknown id.
 
 ```json
 {"recommendation_id": "c0a1…", "text": "BR-04 is expected to sell about 42 cans over the next 14 days…",
@@ -210,7 +211,30 @@ The morning briefing for a branch, or for the company with `branch_id=ALL` (HQ o
 
 With `status` `FALLBACK`, `model` is `TEMPLATE` and the card shows "Automatic summary". Every reply is checked: it must match the shape above, and every number in it must appear in `input_json` (rounding allowed). A failed check is retried once before the template is stored. With `LLM_PROVIDER=fake`, `model` is `fake` and the text is the template, checked the same way. J7 rerun on the same day replaces that day's briefing.
 
-## Stock policies
+## AI analyst
+
+### `POST /analyst/ask`
+
+Answers a free-text question from the analytics tables the user may see (design doc §9.5). `question` is at most 500 characters. `history` is optional: up to 4 earlier turns, oldest first, so a follow-up question keeps its context. In a turn, `question` is at most 500 characters and `answer` at most 4000. A body that breaks these limits returns the usual 400 `VALIDATION_ERROR` as plain JSON, before any stream starts.
+
+```json
+{"question": "Which branch sold the most last week?",
+ "history": [{"question": "How did BR-01 do yesterday?", "answer": "BR-01 made 1330.41 from 141 orders."}]}
+```
+
+The reply streams as NDJSON (`application/x-ndjson`), one JSON object per line: a `step` line as each tool starts, then one `answer` line, or an `error` line if the request fails.
+
+```json
+{"type": "step", "tool": "sales"}
+{"type": "answer", "answer": "BR-01 sold the most last week: 9870.25 from 1012 orders.", "status": "OK",
+ "model": "claude-opus-5-5", "latency_ms": 14200, "tools_used": ["sales"], "charts": []}
+```
+
+Claude can only call the read-only tools listed in the design doc, each limited to the user's branches. Every number in `answer` and `charts` must appear in a tool result, the question or today's date. A failed check is retried once; then `status` is `REFUSED` and `answer` is a fixed sentence asking for a narrower question. `charts` holds at most 2 chart specs (`kind`, `title`, `unit`, `x_label`, `y_label`, `categories`, `series`, `points`) that the web app draws under the answer. Each of the two attempts is cut off after 55 seconds; if both time out or fail, the reply is the same `REFUSED` answer. The analyst always uses Claude (`CLAUDE_MODEL`), whatever `LLM_PROVIDER` is set to.
+
+## Stock policies (deferred)
+
+Not built. J5 uses a 95% service level and a 1-day review period for every branch and category, unless a `stock_policy` row says otherwise.
 
 ### `GET /stock-policies?branch_id=`
 
