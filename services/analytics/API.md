@@ -225,9 +225,9 @@ Answers a free-text question from the analytics tables the user may see (design 
 The reply streams as NDJSON (`application/x-ndjson`), one JSON object per line: a `step` line as each tool starts, then one `answer` line, or an `error` line if the request fails.
 
 ```json
-{"type": "step", "tool": "sales"}
+{"type": "step", "tool": "sales_history"}
 {"type": "answer", "answer": "BR-01 sold the most last week: 9870.25 from 1012 orders.", "status": "OK",
- "model": "claude-opus-5-5", "latency_ms": 14200, "tools_used": ["sales"], "charts": []}
+ "model": "claude-opus-5-5", "latency_ms": 14200, "tools_used": ["sales_history"], "charts": []}
 ```
 
 Claude can only call the read-only tools listed in the design doc, each limited to the user's branches. Every number in `answer` and `charts` must appear in a tool result, the question or today's date. A failed check is retried once; then `status` is `REFUSED` and `answer` is a fixed sentence asking for a narrower question. `charts` holds at most 2 chart specs (`kind`, `title`, `unit`, `x_label`, `y_label`, `categories`, `series`, `points`) that the web app draws under the answer. Each of the two attempts is cut off after 55 seconds; if both time out or fail, the reply is the same `REFUSED` answer. The analyst always uses Claude (`CLAUDE_MODEL`), whatever `LLM_PROVIDER` is set to.
