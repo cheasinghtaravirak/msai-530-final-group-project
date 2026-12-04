@@ -16,12 +16,12 @@ Advanced Programming group project (MSAI-530), team **Works On My Container**: a
 
 | Task | Design document | Diagrams | Slides |
 |---|---|---|---|
-| 1. Service decomposition | [§4 Services](docs/reduced-scope/option-a-staff-app.md#4-services) | [Architecture](docs/diagrams/01-architecture-overview.png) | 6 |
-| 2. Database conceptual design | [§5 Database design](docs/reduced-scope/option-a-staff-app.md#5-database-design) | [admin](docs/diagrams/02-admin-db.png) · [catalog](docs/diagrams/03-catalog-db.png) · [inventory](docs/diagrams/04-inventory-db.png) · [order](docs/diagrams/05-order-db.png) · analytics [1](docs/diagrams/06-analytics-db.png), [2](docs/diagrams/07-analytics-db-2.png), [3](docs/diagrams/08-analytics-db-3.png) · [cross-service references](docs/diagrams/09-how-services-reference-each-other-s-data.png) | 7 |
-| 3. Service communication matrix | [§6 Communication matrix](docs/reduced-scope/option-a-staff-app.md#6-communication-matrix) (the matrix, every REST call and event with its fields and trigger) | [POS sale flow](docs/diagrams/10-pos-sale.png) · [reorder flow](docs/diagrams/11-nightly-reorder-and-approval.png) | 8 |
+| 1. Service decomposition | [§4 Services](docs/reduced-scope/option-a-staff-app.md#4-services) | [Architecture](docs/diagrams/01-architecture-overview.png) | 4, 14 |
+| 2. Database conceptual design | [§5 Database design](docs/reduced-scope/option-a-staff-app.md#5-database-design) | [admin](docs/diagrams/02-admin-db.png) · [catalog](docs/diagrams/03-catalog-db.png) · [inventory](docs/diagrams/04-inventory-db.png) · [order](docs/diagrams/05-order-db.png) · analytics [1](docs/diagrams/06-analytics-db.png), [2](docs/diagrams/07-analytics-db-2.png), [3](docs/diagrams/08-analytics-db-3.png) · [cross-service references](docs/diagrams/09-how-services-reference-each-other-s-data.png) | 5–6, 15–19 |
+| 3. Service communication matrix | [§6 Communication matrix](docs/reduced-scope/option-a-staff-app.md#6-communication-matrix) (the matrix, every REST call and event with its fields and trigger) | [POS sale flow](docs/diagrams/10-pos-sale.png) · [reorder flow](docs/diagrams/11-nightly-reorder-and-approval.png) | 7–8 |
 | 4. Data pipeline and aggregation | [§8 Data pipeline and aggregation](docs/reduced-scope/option-a-staff-app.md#8-data-pipeline-and-aggregation) | [Data pipeline](docs/diagrams/12-data-pipeline-and-aggregation.png) | 9 |
-| 5. AI and reporting integration | [§9 Reporting and forecasting](docs/reduced-scope/option-a-staff-app.md#9-reporting-and-forecasting) | [Reorder flow](docs/diagrams/11-nightly-reorder-and-approval.png) | 10–13 |
-| Design rationale: consistency, failure handling, scalability, trade-offs | [§11 Failure handling and design rationale](docs/reduced-scope/option-a-staff-app.md#11-failure-handling-and-design-rationale) | | 14–15 |
+| 5. AI and reporting integration | [§9 Reporting and forecasting](docs/reduced-scope/option-a-staff-app.md#9-reporting-and-forecasting) | [Reorder flow](docs/diagrams/11-nightly-reorder-and-approval.png) | 10 |
+| Design rationale: consistency, failure handling, scalability, trade-offs | [§11 Failure handling and design rationale](docs/reduced-scope/option-a-staff-app.md#11-failure-handling-and-design-rationale) | | 11 |
 
 What is built and what is design only: [design document §13.2](docs/reduced-scope/option-a-staff-app.md#132-demo-priority). The assignment brief is in [docs/instruction.md](docs/instruction.md).
 
