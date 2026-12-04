@@ -88,11 +88,11 @@ class SalesReportView(APIView):
 
 
 class CompareQuery(serializers.Serializer):
-    month = serializers.RegexField(r"^\d{4}-(0[1-9]|1[0-2])$", required=False)
+    month = serializers.RegexField(r"^(all|\d{4}-(0[1-9]|1[0-2]))$", required=False)
 
 
 class BranchCompareView(APIView):
-    """GET /reports/branches/compare?month=YYYY-MM (HQ): one row per branch, biggest revenue first."""
+    """GET /reports/branches/compare?month=YYYY-MM|all (HQ): one row per branch, biggest revenue first."""
 
     permission_classes = [HasRole(HQ_ADMIN)]
 
@@ -100,7 +100,7 @@ class BranchCompareView(APIView):
         query = CompareQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         month = query.validated_data.get("month") or timezone.localdate().strftime("%Y-%m")
-        rows = branch_compare(month)
+        rows = branch_compare(None if month == "all" else month)
         return Response({"month": month, "results": rows, "count": len(rows)})
 
 
@@ -111,13 +111,14 @@ TopSkusQuery = type(
         "branch_id": serializers.CharField(max_length=10, required=False),
         "from": serializers.DateField(required=False),
         "to": serializers.DateField(required=False),
+        "all": serializers.BooleanField(default=False),
         "limit": serializers.IntegerField(min_value=1, max_value=50, default=10),
     },
 )
 
 
 class TopSkusView(APIView):
-    """GET /reports/top-skus?branch_id=&from=&to=&limit=10. Closed days only; without branch_id, the company (HQ)."""
+    """GET /reports/top-skus?branch_id=&from=&to=&all=&limit=10. Closed days only; no branch_id is the company (HQ)."""
 
     permission_classes = [HasRole(HQ_ADMIN, BRANCH_MANAGER, branch_from="branch_id")]
 
@@ -128,8 +129,8 @@ class TopSkusView(APIView):
         if "branch_id" not in params and not request.user.is_hq_admin:
             raise exceptions.PermissionDenied("branch_id is required for a branch manager")
         last = params.get("to", timezone.localdate() - timedelta(days=1))
-        first = params.get("from", last - timedelta(days=29))
-        if not 0 <= (last - first).days < MAX_DAYS:
+        first = None if params["all"] else params.get("from", last - timedelta(days=29))
+        if first and not 0 <= (last - first).days < MAX_DAYS:
             raise ApiError("VALIDATION_ERROR", f"from must be on or before to, at most {MAX_DAYS} days apart")
         rows = top_skus(params.get("branch_id"), first, last, params["limit"])
         return Response({"results": rows, "count": len(rows)})
