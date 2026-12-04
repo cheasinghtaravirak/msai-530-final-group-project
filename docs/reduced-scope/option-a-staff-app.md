@@ -1053,9 +1053,9 @@ One React app. After login, the app reads `roles` from the login response (the s
 |---|---|---|---|
 | **HQ** | `HQ_ADMIN` | Branches (list, create, close) · Users & role grants · Products, SKUs & prices · Suppliers · Company dashboard with the company AI briefing · Branch comparison · AI analyst · Stock policies · Jobs ("Run now", run history) | Admin, Catalog, Analytics |
 | **Branch** | `BRANCH_MANAGER` | Branch dashboard (AI morning briefing card, today so far, daily and monthly) · AI analyst (chat, charts, report) · Stock (search, low stock, negative stock, movement history) · Purchase orders & goods receipt · Transfers · Forecast vs actual chart · Sales alerts · Reorder suggestions (approve, edit, reject, "Why?" explanation) · Sales history & refunds | Inventory, Analytics, Order |
-| **POS** | `CASHIER`, `BRANCH_MANAGER` | Sell screen (scan or search → cart → payment → receipt) · Today's sales for this branch | Order only |
+| **POS** | `CASHIER`, `BRANCH_MANAGER` | Sell screen (scan or search → cart → payment → receipt) · Today's sales for this branch | Order; Inventory for the stock count |
 
-The POS screen calls only Order, so a cashier can keep selling if Catalog, Inventory or Analytics is down. With Inventory down the sale is not stock-checked ([11.2](#112-when-a-component-is-down)).
+The POS screen sells through Order alone, so a cashier can keep selling if Catalog, Inventory or Analytics is down. When an item goes into the cart the till also reads its count from Inventory (`GET /stock`), shows it, and stops the quantity there; if that read fails the till does not cap, and the check at the sale still applies. With Inventory down the sale is not stock-checked ([11.2](#112-when-a-component-is-down)).
 
 Suppliers, stock policies and transfers are in the design but have no screen yet, and role switching is not built: a user with several roles sees the menus of all of them at once. [13.2](#132-demo-priority) lists what is built.
 

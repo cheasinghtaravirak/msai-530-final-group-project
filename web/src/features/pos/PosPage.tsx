@@ -21,7 +21,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 
 import { api, ApiError, apiResponse, outcomeUnknown } from "../../api/client";
-import type { Order, Page, PaymentMethod, PosItem } from "../../api/types";
+import type { Order, Page, PaymentMethod, PosItem, StockRow } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { useBranch } from "../../auth/BranchContext";
 import { fromCents, toCents } from "../../money";
@@ -30,6 +30,7 @@ import {
   canSubmit,
   cartTotal,
   IDLE,
+  inStock,
   orderRequest,
   saleReducer,
   tenderedCents,
@@ -62,6 +63,17 @@ function useItemSearch(branchId: string, q: string) {
   });
 }
 
+/** The branch's count of one SKU, or null when Inventory can't say. The sale is still checked when it is completed. */
+async function onHandAt(branchId: string, sku: string): Promise<number | null> {
+  try {
+    const params = new URLSearchParams({ branch_id: branchId, sku });
+    const stock = await api<Page<StockRow>>(`/inventory/stock?${params}`);
+    return stock.results[0]?.on_hand ?? 0;
+  } catch {
+    return null;
+  }
+}
+
 function useSale(userId: string, branchId: string) {
   const key = `retail.sale.${userId}.${branchId}`;
   const [sale, dispatch] = useReducer(saleReducer, key, (k): Sale => {
@@ -88,7 +100,11 @@ function failedAction(error: unknown): SaleAction {
   if (!(error instanceof ApiError) || outcomeUnknown(error)) {
     return { type: "unanswered", message: error instanceof Error ? error.message : String(error) };
   }
-  const details = (error.details ?? {}) as { sku?: string; lines?: { sku: string; unit_price: string }[] };
+  const details = (error.details ?? {}) as {
+    sku?: string;
+    lines?: { sku: string; unit_price: string }[];
+    shortages?: { sku: string; on_hand: number }[];
+  };
   if (error.code === "PAYMENT_MISMATCH") {
     return { type: "failed", failure: { kind: "prices_changed" }, prices: details.lines };
   }
@@ -96,7 +112,11 @@ function failedAction(error: unknown): SaleAction {
     return { type: "failed", failure: { kind: "item", sku: details.sku, message: error.message } };
   }
   if (error.code === "INSUFFICIENT_STOCK" && details.sku) {
-    return { type: "failed", failure: { kind: "item", sku: details.sku, message: error.message, outOfStock: true } };
+    return {
+      type: "failed",
+      failure: { kind: "item", sku: details.sku, message: error.message, outOfStock: true },
+      stock: details.shortages,
+    };
   }
   return { type: "failed", failure: { kind: "error", message: error.message } };
 }
@@ -179,13 +199,18 @@ function ItemLookup({
   const [problem, setProblem] = useState<string | null>(null);
   const search = useItemSearch(branchId, BARCODE.test(q) ? "" : q);
 
-  function add(item: PosItem) {
+  async function add(item: PosItem) {
     const unitCents = item.unit_price === null ? null : toCents(item.unit_price);
     if (unitCents === null) {
       setProblem(`${item.name} has no price at ${branchId} yet, so it can't be sold.`);
       return;
     }
-    onAdd({ sku: item.sku, name: item.name, unitCents });
+    const onHand = await onHandAt(branchId, item.sku);
+    if (!inStock({ onHand }, 1)) {
+      setProblem(`${item.name} is out of stock at ${branchId}.`);
+      return;
+    }
+    onAdd({ sku: item.sku, name: item.name, unitCents, onHand });
     setText("");
     setProblem(null);
     input.current?.focus();
@@ -195,7 +220,7 @@ function ItemLookup({
     setText("");
     try {
       const params = new URLSearchParams({ branch_id: branchId, barcode });
-      add(await api<PosItem>(`/order/pos/items?${params}`));
+      await add(await api<PosItem>(`/order/pos/items?${params}`));
     } catch (error) {
       const notFound = error instanceof ApiError && error.code === "ITEM_NOT_FOUND";
       setProblem(notFound ? `Nothing has barcode ${barcode}.` : (error as Error).message);
@@ -322,6 +347,7 @@ function Cart({ sale, dispatch }: { sale: Sale; dispatch: (a: SaleAction) => voi
                   </Text>
                   <Text size="xs" c="dimmed">
                     {l.sku}
+                    {l.onHand != null && ` · ${l.onHand} in stock`}
                   </Text>
                 </Table.Td>
                 <Table.Td className="num" ta="right">
@@ -343,7 +369,7 @@ function Cart({ sale, dispatch }: { sale: Sale; dispatch: (a: SaleAction) => voi
                     <ActionIcon
                       variant="default"
                       aria-label={`One more ${l.name}`}
-                      disabled={locked}
+                      disabled={locked || !inStock(l, l.qty + 1)}
                       onClick={() => dispatch({ type: "set_qty", sku: l.sku, qty: l.qty + 1 })}
                     >
                       <IconPlus size={14} />

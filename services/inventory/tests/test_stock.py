@@ -215,8 +215,10 @@ def test_every_endpoint_is_scoped_to_the_managers_branches():
     elsewhere = client_for(BRANCH_MANAGER, OTHER_BRANCH)
     cashier = client_for(CASHIER)
 
+    assert elsewhere.get("/stock", {"branch_id": BRANCH}).status_code == 403
+    assert cashier.get("/stock", {"branch_id": BRANCH}).status_code == 200
+    assert cashier.get("/stock", {"branch_id": OTHER_BRANCH}).status_code == 403
     for client in (elsewhere, cashier):
-        assert client.get("/stock", {"branch_id": BRANCH}).status_code == 403
         assert client.get(f"/stock/{BRANCH}/{COLA}/movements").status_code == 403
         adjust = {"branch_id": BRANCH, "sku": COLA, "qty_delta": 1}
         assert client.post("/adjustments", adjust, format="json").status_code == 403
