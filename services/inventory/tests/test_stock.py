@@ -276,7 +276,7 @@ def sell(order_id, lines, token=settings.SERVICE_TOKEN):
     return APIClient().post("/internal/sales", body, format="json", headers={"X-Service-Token": token})
 
 
-def test_a_sale_asking_for_more_than_is_on_hand_is_refused_and_writes_nothing():
+def test_a_sale_above_the_stock_on_hand_is_refused_and_writes_nothing():
     stock(COLA, 5)
     order_id = str(uuid.uuid4())
 
