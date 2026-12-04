@@ -1,12 +1,12 @@
 import json
 import uuid
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 import pytest
 from insights import analyst
 from insights.analyst import Scope
-from reporting.models import AggSalesDaily, DimBranch, DimProduct, StockCurrent
+from reporting.models import DimBranch, DimProduct, StockCurrent
 from rest_framework.test import APIClient
 
 from retail_common.auth import BRANCH_MANAGER, CASHIER, HQ_ADMIN, TokenUser
@@ -21,43 +21,23 @@ def seed():
         DimBranch.objects.create(branch_id=branch_id, name=f"Shop {branch_id}", region="T", status="ACTIVE")
     for sku, name, category in ((COLA, "Test Cola", "Drinks"), (BREAD, "Test Bread", "Bakery")):
         DimProduct.objects.create(sku=sku, name=name, category_id=uuid.uuid4(), category_name=category)
-    for branch_id, sku, units, price in ((MINE, COLA, 10, "1.50"), (MINE, BREAD, 4, "2.00"), (THEIRS, COLA, 7, "1.50")):
-        for back in (0, 1):
-            AggSalesDaily.objects.create(
-                branch_id=branch_id, sku=sku, sale_date=TODAY - timedelta(days=back), units=units,
-                revenue=Decimal(price) * units, order_count=units,
-            )  # fmt: skip
     StockCurrent.objects.create(branch_id=MINE, sku=COLA, on_hand=0, on_order=24, version=1)
     StockCurrent.objects.create(branch_id=MINE, sku=BREAD, on_hand=9, version=1)
+    StockCurrent.objects.create(branch_id=MINE, sku="TEST-WATER", on_hand=-2, version=1)
     StockCurrent.objects.create(branch_id=THEIRS, sku=COLA, on_hand=3, version=1)
 
 
 @pytest.mark.django_db
-def test_sales_totals_and_groups_stay_inside_the_scope():
-    seed()
-    hq, manager = Scope(None, TODAY), Scope({MINE}, TODAY)
-
-    everyone = analyst.sales(hq, date_from=(TODAY - timedelta(days=1)).isoformat())
-    assert everyone["total"] == {"revenue": "67.00", "units": 42, "orders": 42}
-    assert [g["branch_id"] for g in everyone["groups"]] == [MINE, THEIRS]
-
-    mine = analyst.sales(manager, group_by="category")
-    assert mine["total"]["revenue"] == "23.00"
-    assert mine["groups"] == [
-        {"category": "Drinks", "revenue": "15.00", "units": 10, "orders": 10},
-        {"category": "Bakery", "revenue": "8.00", "units": 4, "orders": 4},
-    ]
-    assert analyst.sales(manager, group_by="product", category="bak")["groups"][0]["name"] == "Test Bread"
-    with pytest.raises(ValueError, match="No access"):
-        analyst.sales(manager, branch_id=THEIRS)
-
-
-@pytest.mark.django_db
-def test_stock_lists_the_lowest_lines_first():
+def test_stock_counts_every_line_against_the_low_stock_threshold_and_lists_the_lowest_first(settings):
+    settings.LOW_STOCK_THRESHOLD = 5
     seed()
     result = analyst.stock(Scope({MINE}, TODAY))
-    assert (result["lines"], result["out_of_stock"]) == (2, 1)
-    assert result["lowest"][0] == {"branch_id": MINE, "sku": COLA, "name": "Test Cola", "on_hand": 0, "on_order": 24}
+    counts = ("low_threshold", "lines", "running_low", "below_zero", "out_of_stock")
+    assert tuple(result[k] for k in counts) == (5, 3, 2, 1, 2)
+    assert result["lowest"][1] == {"branch_id": MINE, "sku": COLA, "name": "Test Cola", "on_hand": 0, "on_order": 24}
+    assert analyst.stock(Scope({MINE}, TODAY), low_threshold=9)["running_low"] == 3
+    with pytest.raises(ValueError):
+        analyst.stock(Scope({MINE}, TODAY), low_threshold=-1)
 
 
 def test_calculate_does_arithmetic_and_nothing_else():
@@ -172,7 +152,7 @@ def test_ask_retries_an_invented_number_then_refuses(monkeypatch):
     replies = []
 
     async def fake_converse(question, scope, model, results, charts, on_tool):
-        on_tool("sales")
+        on_tool("sales_history")
         results.append({"total": {"revenue": "23.00"}})
         return replies.pop(0)
 
@@ -181,7 +161,7 @@ def test_ask_retries_an_invented_number_then_refuses(monkeypatch):
 
     replies[:] = [answer("Revenue 99.00"), answer("Revenue 23.00 today.")]
     retried = analyst.ask("sales?", scope)
-    assert (retried.status, retried.text, retried.tools_used) == ("OK", "Revenue 23.00 today.", ["sales"])
+    assert (retried.status, retried.text, retried.tools_used) == ("OK", "Revenue 23.00 today.", ["sales_history"])
 
     replies[:] = [answer("Revenue 99.00"), answer("", is_error=True)]
     refused = analyst.ask("sales?", scope)
@@ -219,7 +199,7 @@ def test_follow_ups_see_earlier_turns_and_may_repeat_their_numbers(monkeypatch):
 
     async def fake_converse(question, scope, model, results, charts, on_tool):
         prompts.append(question)
-        on_tool("sales")
+        on_tool("sales_history")
         on_tool("calculate")
         results.append({"total": {"revenue": "23.00"}})
         return replies.pop(0)
@@ -235,7 +215,7 @@ def test_follow_ups_see_earlier_turns_and_may_repeat_their_numbers(monkeypatch):
     assert (
         prompts[-1] == "Earlier in this conversation:\nQ: sales yesterday?\nA: Revenue 41.00 yesterday.\n\nand today?"
     )
-    assert steps == ["sales", "calculate"]
+    assert steps == ["sales_history", "calculate"]
 
     replies[:] = [answer(reply), answer(reply)]
     assert analyst.ask("and today?", scope).status == "REFUSED"

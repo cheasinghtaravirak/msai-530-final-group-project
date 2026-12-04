@@ -18,8 +18,9 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from itertools import pairwise
+from typing import Literal, TypedDict
 
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, create_sdk_mcp_server, query, tool
 from django.conf import settings
@@ -28,9 +29,13 @@ from django.db.models import Count, F, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, ExtractIsoWeekDay
 from forecasting.models import DemandForecast, ForecastRun, SalesAnomaly
 from replenishment.models import Recommendation
-from reporting.models import AggSalesDaily, DimBranch, DimProduct, FactSalesLine, StockCurrent
+from reporting.models import DimBranch, DimProduct, FactSalesLine, StockCurrent
+from reporting.rollups import branch_compare, daily_sales, month_bounds, monthly_sales, top_skus
+from reporting.views import MONTH
 
+from .briefing import stored_briefing
 from .llm import allowed_numbers, numbers_in
+from .models import COMPANY_BRANCH_ID
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +62,13 @@ class Scope:
             return [branch_id]
         return None if self.branch_ids is None else sorted(self.branch_ids)
 
+    def label(self, branch_id: str | None) -> str:
+        """Whose figures a result holds."""
+        ids = self.branches(branch_id)
+        if ids is None:
+            return "all branches"
+        return ids[0] if len(ids) == 1 else f"{', '.join(ids)} combined"
+
 
 def money(value) -> str:
     return str(Decimal(value or 0).quantize(Decimal("0.01")))
@@ -70,7 +82,9 @@ def list_branches(scope: Scope) -> dict:
     rows = DimBranch.objects.order_by("branch_id")
     if (ids := scope.branches(None)) is not None:
         rows = rows.filter(branch_id__in=ids)
-    return {"branches": [{"branch_id": b.branch_id, "name": b.name, "region": b.region} for b in rows]}
+    return {
+        "branches": [{"branch_id": b.branch_id, "name": b.name, "region": b.region, "status": b.status} for b in rows]
+    }
 
 
 def find_products(scope: Scope, search: str = "") -> dict:
@@ -103,54 +117,6 @@ def narrowed(rows, scope: Scope, branch_id: str | None, sku: str | None, categor
     return rows
 
 
-GROUPS = {"branch": "branch_id", "product": "sku", "day": "sale_date"}
-
-
-def sales(
-    scope: Scope,
-    date_from: str | None = None,
-    date_to: str | None = None,
-    branch_id: str | None = None,
-    sku: str | None = None,
-    category: str | None = None,
-    group_by: str = "branch",
-) -> dict:
-    """Revenue, units and orders from agg_sales_daily, totalled and broken down by branch, product, category or day."""
-    start, end = period(scope, date_from, date_to)
-    products = {p.sku: p for p in DimProduct.objects.all()}
-    rows = AggSalesDaily.objects.filter(sale_date__range=(start, end))
-    rows = narrowed(rows, scope, branch_id, sku, category, products)
-    total = rows.aggregate(revenue=Sum("revenue"), units=Sum("units"), orders=Sum("order_count"))
-    sums = {"revenue": Sum("revenue"), "units": Sum("units"), "orders": Sum("order_count")}
-    if group_by == "category":
-        by_category: dict[str, dict] = {}
-        for row in rows.values("sku").annotate(**sums):
-            name = products[row["sku"]].category_name if row["sku"] in products else "Unknown"
-            group = by_category.setdefault(name, {"category": name, "revenue": Decimal(0), "units": 0, "orders": 0})
-            for key in ("revenue", "units", "orders"):
-                group[key] += row[key]
-        groups = sorted(by_category.values(), key=lambda g: g["revenue"], reverse=True)
-    else:
-        key = GROUPS.get(group_by, "branch_id")
-        order = "sale_date" if key == "sale_date" else "-revenue"
-        groups = list(rows.values(key).annotate(**sums).order_by(order))
-        for group in groups:
-            if key == "sku" and group["sku"] in products:
-                group["name"] = products[group["sku"]].name
-    for group in groups:
-        group["revenue"] = money(group["revenue"])
-        if "sale_date" in group:
-            group["sale_date"] = group["sale_date"].isoformat()
-    return {
-        "date_from": start.isoformat(),
-        "date_to": end.isoformat(),
-        "total": {"revenue": money(total["revenue"]), "units": total["units"] or 0, "orders": total["orders"] or 0},
-        "group_by": group_by,
-        "groups": groups[: MAX_ROWS if group_by != "day" else MAX_DAYS],
-        "groups_total": len(groups),
-    }
-
-
 SALE = Q(entry_type=FactSalesLine.EntryType.SALE)
 REFUND = Q(entry_type=FactSalesLine.EntryType.REFUND)
 LINE_SUMS = {
@@ -160,8 +126,9 @@ LINE_SUMS = {
     "refunded_orders": Count("order_id", distinct=True, filter=REFUND),
     "units_refunded": Sum("qty", filter=REFUND),  # refund lines are negative
     "refund_amount": Sum("net_amount", filter=REFUND),
+    "units_net": Sum("qty"),  # sold less refunded, as the dashboard counts units
 }
-HISTORY_METRICS = (*LINE_SUMS, "units_refunded_pct", "amount_refunded_pct", "net_amount", "avg_order_value",
+HISTORY_METRICS = (*LINE_SUMS, "units_refunded_pct", "amount_refunded_pct", "net_amount", "avg_basket",
                    "items_per_order")  # fmt: skip
 REFUND_METRICS = ("refunded_orders", "units_refunded", "refund_amount", "units_refunded_pct", "amount_refunded_pct")
 # ponytail: one lookup per line, about 0.2 s a month and 1.2 s for 13 months locally; join dim_product if it grows.
@@ -189,8 +156,8 @@ def history_metrics(sums: dict) -> dict:
         "refunded_orders": sums["refunded_orders"], "units_refunded": refunded, "refund_amount": money(refunded_amount),
         "units_refunded_pct": ratio(refunded, sold, 100),
         "amount_refunded_pct": ratio(refunded_amount, sold_amount, 100),
-        "net_amount": money(sold_amount - refunded_amount),
-        "avg_order_value": ratio(sold_amount, orders), "items_per_order": ratio(sold, orders),
+        "units_net": sums["units_net"] or 0, "net_amount": money(sold_amount - refunded_amount),
+        "avg_basket": ratio(sold_amount - refunded_amount, orders), "items_per_order": ratio(sold, orders),
     }  # fmt: skip
 
 
@@ -202,15 +169,19 @@ def sales_history(
     sku: str | None = None,
     category: str | None = None,
     group_by: str = "product",
-    sort_by: str = "sales_amount",
+    sort_by: str | None = None,
     order: str = "desc",
     limit: int = 10,
 ) -> dict:
-    """Orders, units, refunds and basket size from the sale and refund lines, totalled and grouped."""
+    """Orders, units, refunds and basket size from the sale and refund lines, totalled and grouped.
+    Days are listed oldest first, all of them, unless sort_by names a measure."""
     if group_by != "none" and group_by not in HISTORY_GROUPS:
         raise ValueError(f"group_by must be one of: {', '.join(HISTORY_GROUPS)}, none")
-    if sort_by not in HISTORY_METRICS:
-        raise ValueError(f"sort_by must be one of: {', '.join(HISTORY_METRICS)}")
+    sort_by = sort_by or ("date" if group_by == "day" else "sales_amount")
+    if sort_by == "date" and group_by != "day":
+        raise ValueError("sort_by date needs group_by day")
+    if sort_by not in (*HISTORY_METRICS, "date"):
+        raise ValueError(f"sort_by must be one of: {', '.join(HISTORY_METRICS)}, date")
     if order not in ("desc", "asc"):
         raise ValueError("order must be desc or asc")
     if not 1 <= (limit := int(limit)) <= MAX_ROWS:
@@ -229,8 +200,12 @@ def sales_history(
     if order == "asc" and sort_by in REFUND_METRICS:
         # "Least refunded" means least among what sold and was refunded; the rest are counted, not listed.
         groups = [(k, g) for k, g in groups if g["units_sold"] > 0 and g["refunded_orders"] > 0]
-    sign = -1 if order == "desc" else 1
-    groups.sort(key=lambda kg: (sign * Decimal(kg[1][sort_by]), kg[0]))
+    if sort_by == "date":
+        order, limit = "asc", MAX_DAYS
+        groups.sort(key=lambda kg: kg[0])
+    else:
+        sign = -1 if order == "desc" else 1
+        groups.sort(key=lambda kg: (sign * Decimal(kg[1][sort_by]), kg[0]))
     return {
         "date_from": start.isoformat(),
         "date_to": end.isoformat(),
@@ -244,17 +219,28 @@ def sales_history(
     }
 
 
-def stock(scope: Scope, branch_id: str | None = None, sku: str | None = None) -> dict:
-    """Current on-hand and on-order units, lowest first, with how many lines are out of stock."""
+def stock(scope: Scope, branch_id: str | None = None, sku: str | None = None, low_threshold: int | None = None) -> dict:
+    """Current on-hand and on-order units, lowest first, with counts over every line: running low (at or below
+    the threshold, as the Stock card counts), below zero and out of stock."""
+    if low_threshold is None:
+        low_threshold = settings.LOW_STOCK_THRESHOLD
+    if not isinstance(low_threshold, int) or isinstance(low_threshold, bool) or low_threshold < 0:
+        raise ValueError("low_threshold must be a whole number, 0 or more")
     rows = StockCurrent.objects.all()
     if (ids := scope.branches(branch_id)) is not None:
         rows = rows.filter(branch_id__in=ids)
     if sku:
         rows = rows.filter(sku=sku)
     names = dict(DimProduct.objects.values_list("sku", "name"))
-    summary = rows.aggregate(lines=Count("pk"), out_of_stock=Count("pk", filter=Q(on_hand__lte=0)))
+    counts = rows.aggregate(
+        lines=Count("pk"),
+        running_low=Count("pk", filter=Q(on_hand__lte=low_threshold)),
+        below_zero=Count("pk", filter=Q(on_hand__lt=0)),
+        out_of_stock=Count("pk", filter=Q(on_hand__lte=0)),
+    )
     return {
-        **summary,
+        "low_threshold": low_threshold,
+        **counts,
         "lowest": [
             {
                 "branch_id": r.branch_id,
@@ -285,7 +271,7 @@ def reorders(scope: Scope, branch_id: str | None = None) -> dict:
                 "suggested_qty": r.suggested_qty,
                 "reason": r.reason,
             }
-            for r in rows.order_by("-suggested_qty")[:MAX_ROWS]
+            for r in rows.order_by("-suggested_qty", "branch_id", "sku")[:MAX_ROWS]
         ],  # fmt: skip
     }
 
@@ -311,6 +297,148 @@ def sales_alerts(scope: Scope, branch_id: str | None = None) -> dict:
             for a in rows.order_by("-sale_date", "-days_below", "branch_id", "sku")[:MAX_ROWS]
         ],  # fmt: skip
     }
+
+
+class BranchPage(TypedDict):
+    """BranchDashboard.tsx, card by card; each card's figures come from the function its endpoint calls."""
+
+    page: Literal["branch"]
+    scope: dict
+    today: dict
+    last_30_days: dict
+    month_vs_last: dict
+    stock: dict
+    reorders: dict
+    sales_alerts: dict
+    briefing: dict | None
+
+
+class CompanyPage(TypedDict):
+    """HqDashboard.tsx for one month."""
+
+    page: Literal["company"]
+    scope: dict
+    open_branches: int
+    total_branches: int
+    revenue: str
+    orders: int
+    branches: list[dict]
+    best_sellers: list[dict]
+    briefing: dict | None
+
+
+def one_decimal(value: Decimal) -> str:
+    return str(value.quantize(Decimal("0.1"), ROUND_HALF_UP))
+
+
+def change_pct(now: Decimal | None, before: Decimal | None) -> str | None:
+    """The page's <Change>: (now / before - 1) * 100 at one decimal."""
+    return None if now is None or not before else one_decimal((now / before - 1) * 100)
+
+
+def per_day(row: dict | None) -> Decimal | None:
+    return Decimal(row["revenue"]) / row["closed_days"] if row and row["closed_days"] else None
+
+
+def briefing_card(branch_id: str, today: date) -> dict | None:
+    if (b := stored_briefing(branch_id, today)) is None:
+        return None
+    return {"date": today.isoformat(), "status": b.status, **(b.output_json or {}), "inputs": b.input_json}
+
+
+def branch_page(scope: Scope, branch_id: str) -> BranchPage:
+    today = scope.today
+    first = today - timedelta(days=29)
+    days = daily_sales(branch_id, first, today, today)  # newest first, today live
+    revenue = {row["period"]: row["revenue"] for row in days}
+    this_month = today.strftime("%Y-%m")
+    last_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    months = {row["period"]: row for row in monthly_sales(branch_id, last_month, this_month, today)}
+    now, before = months.get(this_month), months.get(last_month)
+    stock_now = stock(scope, branch_id)
+    pending = reorders(scope, branch_id)
+    alerts = sales_alerts(scope, branch_id)
+    newest = alerts["newest"][:5]
+    name = DimBranch.objects.filter(branch_id=branch_id).values_list("name", flat=True).first() or ""
+    return {
+        "page": "branch",
+        "scope": {"branch_id": branch_id, "name": name, "as_of": today.isoformat()},
+        "today": {k: days[0][k] for k in ("revenue", "orders", "units", "avg_basket", "status")},
+        "last_30_days": {
+            "date_from": first.isoformat(),
+            "date_to": today.isoformat(),
+            "revenue": money(sum(Decimal(row["revenue"]) for row in days)),
+            "orders": sum(row["orders"] for row in days),
+            # A dict, not a list: the number check lets an answer count up to the longest list's length.
+            "revenue_by_day": {
+                d.isoformat(): revenue.get(d.isoformat(), "0.00")
+                for d in (first + timedelta(days=i) for i in range(30))
+            },
+        },
+        "month_vs_last": {
+            "this_month": now,
+            "last_month": before,
+            "revenue_per_day_change_pct": change_pct(per_day(now), per_day(before)),
+            "avg_basket_change_pct": change_pct(
+                now and Decimal(now["avg_basket"]), before and Decimal(before["avg_basket"])
+            ),
+        },
+        "stock": {k: stock_now[k] for k in ("low_threshold", "running_low", "below_zero")},
+        "reorders": {
+            "pending": pending["pending"],
+            "top": [{k: r[k] for k in ("sku", "name", "suggested_qty")} for r in pending["largest"][:3]],
+        },
+        "sales_alerts": {"open": alerts["open"], "newest": newest, "more": alerts["open"] - len(newest)},
+        "briefing": briefing_card(branch_id, today),
+    }
+
+
+def company_page(scope: Scope, month: str) -> CompanyPage:
+    first, last = month_bounds(month)
+    through = min(last, scope.today - timedelta(days=1))
+    rows = branch_compare(month)
+    statuses = list(DimBranch.objects.values_list("status", flat=True))
+    return {
+        "page": "company",
+        "scope": {
+            "branches": "all",
+            "month": month,
+            "through": through.isoformat() if through >= first else None,
+            "as_of": scope.today.isoformat(),
+        },
+        "open_branches": statuses.count("OPEN"),
+        "total_branches": len(statuses),
+        "revenue": money(sum(Decimal(r["revenue"]) for r in rows)),
+        "orders": sum(r["orders"] for r in rows),
+        "branches": [
+            {
+                **{k: r[k] for k in ("branch_id", "name", "revenue", "orders", "avg_basket", "stockout_days")},
+                "growth_vs_last_year_pct": None
+                if r["growth_vs_last_year"] is None
+                else one_decimal(Decimal(r["growth_vs_last_year"]) * 100),
+                "provisional": r["status"] == "PROVISIONAL",
+            }
+            for r in rows
+        ],
+        "best_sellers": top_skus(None, first, last, 10),
+        "briefing": briefing_card(COMPANY_BRANCH_ID, scope.today),
+    }
+
+
+def dashboard(scope: Scope, branch_id: str | None = None, month: str | None = None) -> BranchPage | CompanyPage:
+    """The user's own dashboard: head office's company page, or one branch's page."""
+    if month is not None and not MONTH.match(month):
+        raise ValueError("month must be YYYY-MM")
+    if branch_id is None and scope.branch_ids is None:
+        return company_page(scope, month or scope.today.strftime("%Y-%m"))
+    if month is not None:
+        raise ValueError("month is for the company page; a branch page is always as of today")
+    if branch_id is None:
+        if len(scope.branch_ids) != 1:
+            raise ValueError(f"You manage {', '.join(sorted(scope.branch_ids))}: pass branch_id")
+        (branch_id,) = scope.branch_ids
+    scope.branches(branch_id)
+    return branch_page(scope, branch_id)
 
 
 def forecast(scope: Scope, branch_id: str, sku: str) -> dict:
@@ -482,33 +610,52 @@ CHART_SCHEMA = {
 
 DATE = "YYYY-MM-DD"
 TOOLS = {
-    "list_branches": Tool(list_branches, "Branches the user can see: id, name and region.", props()),
+    "dashboard": Tool(dashboard, "The user's own dashboard page, with its figures exactly as the page shows them. Call "
+                      "this first for 'my dashboard', today so far, the last 30 days, this month vs last, how many "
+                      "products are running low or below zero, reorder suggestions waiting, open sales alerts, the "
+                      "morning briefing, and, for head office, branch revenue, orders, average basket, growth vs last "
+                      "year, stock-out days, open branches and best sellers for a month. A branch manager gets one "
+                      "branch (pass branch_id when they manage several). Head office with no branch_id gets the "
+                      "company page for a month (default this month, up to yesterday); with a branch_id, that "
+                      "branch's page. Quote its figures, including the change percentages, as given; do not recompute "
+                      "them. For other periods, products, categories, refunds or groupings use sales_history.",
+                      props(branch_id="e.g. BR-01; needed for a manager with several branches",
+                            month="YYYY-MM, company page only; default this month")),
+    "list_branches": Tool(list_branches, "Branches the user can see: id, name, region and status (OPEN or CLOSED).",
+                          props()),
     "find_products": Tool(find_products, "Find products by name, SKU or category; returns SKU, name, category.",
                           props(search="Words to match; empty lists the first products")),
-    "sales": Tool(sales, "Revenue, units and orders for a period, totalled and grouped by branch, product, category or "
-                  "day. Dates default to today. Omit branch_id for all branches the user can see.",
-                  props(date_from=DATE, date_to=DATE, branch_id="e.g. BR-01", sku="one product", category="category "
-                        "name", group_by="branch, product, category or day")),
     "sales_history": Tool(sales_history,
                           "Orders, units sold, refunds and basket size from the individual sale and refund lines "
                           "(what the Sales history page lists), totalled and grouped by product, category, branch, "
                           "day or weekday, sorted by any measure. Use it for refunds (most or least refunded, "
                           "refunded amount, refunded orders, units_refunded_pct = share of units refunded, "
                           "amount_refunded_pct = share of money refunded; say which one you quote), order counts, "
-                          "average order value, items per order and the busiest days or weekdays; use sales for "
-                          "revenue and unit trends. A refund counts on the day it was made. With order asc on a "
+                          "average basket, items per order and the busiest days or weekdays, and for any revenue or "
+                          "unit trend. It reads the individual lines, so today is included. net_amount is revenue as "
+                          "the dashboard shows it (sales minus refunds); units_net is units net of refunds; orders "
+                          "counts distinct sale orders; avg_basket = net_amount / orders. group_by day lists every "
+                          "day oldest first unless sort_by names a measure. For figures the dashboard page already "
+                          "shows, call dashboard instead. A refund counts on the day it was made. With order asc on a "
                           "refund measure only groups that sold and had a refund are listed; groups_with_no_refunds "
                           "counts the groups with none.",
                           {"type": "object", "properties": {
                               **props(date_from=DATE, date_to=DATE, branch_id="e.g. BR-01", sku="one product",
                                       category="category name")["properties"],
                               "group_by": {"enum": [*HISTORY_GROUPS, "none"], "description": "default product"},
-                              "sort_by": {"enum": list(HISTORY_METRICS), "description": "default sales_amount"},
+                              "sort_by": {"enum": [*HISTORY_METRICS, "date"],
+                                          "description": "default sales_amount; date (oldest first) for group_by day"},
                               "order": {"enum": ["desc", "asc"], "description": "default desc"},
                               "limit": {"type": "integer", "minimum": 1, "maximum": MAX_ROWS,
                                         "description": "groups to list, default 10"}}}),
-    "stock": Tool(stock, "Current stock: lines counted, lines out of stock, and the lowest on-hand lines.",
-                  props(branch_id="e.g. BR-01", sku="one product")),
+    "stock": Tool(stock, "Current stock from Analytics' copy of Inventory (it can lag the Stock page by seconds): "
+                  "lines counted, running_low (on hand at or below low_threshold, so it includes lines below zero), "
+                  "below_zero, out_of_stock (on hand 0 or less) and the lowest lines. The counts cover every line, "
+                  "not only the ones listed. Leave low_threshold out unless the user names one.",
+                  {"type": "object", "properties": {
+                      **props(branch_id="e.g. BR-01", sku="one product")["properties"],
+                      "low_threshold": {"type": "integer", "minimum": 0,
+                                        "description": "default is the shop's setting"}}}),
     "reorders": Tool(reorders, "Pending reorder and transfer suggestions, largest first, with the reason.",
                      props(branch_id="e.g. BR-01")),
     "sales_alerts": Tool(sales_alerts, "Open sales alerts: products selling below the forecast's low end two or "
@@ -545,12 +692,14 @@ class Answer:
 
 
 def system_prompt(scope: Scope) -> str:
-    branches = "every branch" if scope.branch_ids is None else ", ".join(sorted(scope.branch_ids))
+    who = "is head office" if scope.branch_ids is None else f"manages {', '.join(sorted(scope.branch_ids))}"
     return (
         "You are the analyst for a chain of shops, answering a manager's question about sales, stock, branches "
-        f"and products. Today is {scope.today.isoformat()} ({scope.today:%A}). The user can see {branches}. "
+        f"and products. Today is {scope.today.isoformat()} ({scope.today:%A}). The user {who}. "
+        "Questions about the user's dashboard or its cards: call dashboard first. "
         "Get every figure from the tools; never estimate, recall or invent one. For any change, share or average "
-        "use the calculate tool and quote its result. Sales figures for today may still be incomplete. "
+        "a tool does not already return, use the calculate tool and quote its result. "
+        "Sales figures for today may still be incomplete. "
         "If the tools cannot answer, say so in one sentence. Answer in at most 6 short sentences or bullet lines "
         "starting with '- ', plain text, no tables or headings. Write amounts with 2 decimals and dates as YYYY-MM-DD. "
         "When a comparison, trend, breakdown or distribution is clearer as a picture, also call show_chart (or "
@@ -599,6 +748,8 @@ def use_tool(name: str, scope: Scope, args: dict, results: list, charts: list) -
             shown = ", ".join(str(n) for n in sorted(extra)[:10])
             raise ValueError(f"these numbers are in no tool result yet: {shown}. Get them from a tool first.")
         output = spec.run(scope, **given)
+        if "branch_id" in spec.schema["properties"]:
+            output.setdefault("scope", scope.label(given.get("branch_id")))
         if drawn := output.pop("draw", None):
             if len(charts) >= MAX_CHARTS:
                 raise ValueError(f"at most {MAX_CHARTS} charts per answer")

@@ -1028,16 +1028,16 @@ A chat screen for managers and HQ (`POST /analyst/ask`). A manager types a quest
 
 | Tool | Returns |
 |---|---|
-| `list_branches`, `find_products` | The branches and products the user may see |
-| `sales` | Revenue, units and orders for a period, grouped by branch, product, category or day |
-| `sales_history` | Orders, refunds, basket size and busiest days, from the sale and refund lines |
-| `stock`, `reorders`, `sales_alerts`, `forecast` | Current stock, pending suggestions, open alerts, the demand forecast |
+| `dashboard` | The user's own dashboard page with its figures as the page shows them: a branch manager's branch page (today so far, last 30 days, this month vs last, stock counts, reorder suggestions, sales alerts, briefing), or HQ's company page for a month (open branches, revenue and orders tiles, the branches table with growth vs last year and stock-out days, best sellers, briefing). Each card's figures come from the function its endpoint calls |
+| `list_branches`, `find_products` | The branches (with OPEN or CLOSED) and products the user may see |
+| `sales_history` | Revenue, units, orders, refunds, basket size and busiest days for any period, from the sale and refund lines (so today is included), grouped by product, category, branch, day or weekday |
+| `stock`, `reorders`, `sales_alerts`, `forecast` | Current stock with running-low and below-zero counts, pending suggestions, open alerts, the demand forecast |
 | `calculate`, `describe` | Arithmetic and summary statistics on figures already returned |
 | `show_chart`, `histogram` | A chart drawn under the answer from figures already returned |
 
-- **Access.** Every tool is limited to the branches in the user's token. A branch manager cannot ask about another branch.
+- **Access.** Every tool is limited to the branches in the user's token. A branch manager cannot ask about another branch. A manager of several branches must name one for `dashboard`, and every result that can span branches says whose figures it holds (`scope`).
 - **Check.** Every number in the answer and in each chart must appear in a tool result, the question or today's date. If one doesn't, the question is asked once more. If that fails too, the reply is a fixed refusal ("I couldn't answer that with figures I could check"), with `status = REFUSED`. A chart tool refuses a number that no earlier tool returned.
-- **Limits.** No file, shell or web tools. At most 12 turns and 55 seconds per attempt, 20 rows per tool result (a day-by-day sales series may be longer), 400 days per query, and the last 4 turns of the conversation as context.
+- **Limits.** No file, shell or web tools. At most 12 turns and 55 seconds per attempt, 20 rows per tool result (`sales_history` by day lists every day), 400 days per query, and the last 4 turns of the conversation as context.
 - **Streaming.** The reply is NDJSON: one line as each tool starts, so the screen shows progress, then the answer.
 - **Report.** The screen prints one answer or the whole conversation as a report (the browser's print dialog saves it as PDF), and each chart downloads as CSV.
 

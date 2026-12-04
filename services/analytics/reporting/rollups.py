@@ -1,6 +1,6 @@
 import calendar
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import connection, transaction
 from django.db.models import Count, Q, Sum
@@ -10,6 +10,7 @@ from .models import (
     AggSalesDaily,
     AggSalesMonthly,
     DimBranch,
+    DimProduct,
     DirtyDay,
     FactSalesLine,
     FactStockDaily,
@@ -18,6 +19,7 @@ from .models import (
 )
 
 FINAL_AFTER_DAYS = 3
+CENT = Decimal("0.01")
 SALE_ORDERS = Count("order_id", distinct=True, filter=Q(entry_type=FactSalesLine.EntryType.SALE))
 
 
@@ -168,7 +170,16 @@ def daily_sales(branch_id: str | None, first: date, last: date, today: date) -> 
     ]
 
 
-def monthly_sales(branch_id: str | None, first: str, last: str) -> list[dict]:
+def closed_days(month: str, today: date) -> int:
+    """Days of a YYYY-MM month that agg_sales_monthly covers: all of a past month, up to yesterday for the
+    current one, none for a future one. BranchDashboard.tsx still carries its own copy of this rule."""
+    first, last = month_bounds(month)
+    if today < first:
+        return 0
+    return last.day if today > last else (today - first).days
+
+
+def monthly_sales(branch_id: str | None, first: str, last: str, today: date) -> list[dict]:
     """One row per YYYY-MM month from agg_sales_monthly, newest first. That table holds closed days only,
     so the current month runs to yesterday. branch_id None is the company, as ALL: the sum of the branches."""
     months = AggSalesMonthly.objects.filter(month__range=(first, last))
@@ -193,6 +204,61 @@ def monthly_sales(branch_id: str | None, first: str, last: str) -> list[dict]:
             "orders": r["orders"],
             "avg_basket": f"{basket(r['revenue'], r['orders']):.2f}",
             "status": Status.PROVISIONAL if r["provisional"] else Status.FINAL,
+            "closed_days": (days := closed_days(r["month"], today)),
+            "revenue_per_day": f"{(r['revenue'] / days).quantize(CENT, ROUND_HALF_UP)}" if days else None,
         }
         for r in rows
+    ]
+
+
+def branch_compare(month: str) -> list[dict]:
+    """One row per branch for a YYYY-MM month, biggest revenue first, with growth vs the same month last year."""
+    year, number = map(int, month.split("-"))
+    first, last = month_bounds(month)
+    last_year = dict(
+        AggSalesMonthly.objects.filter(month=f"{year - 1}-{number:02d}").values_list("branch_id", "revenue")
+    )
+    names = dict(DimBranch.objects.values_list("branch_id", "name"))
+    stockouts = dict(
+        FactStockDaily.objects.filter(stock_date__range=(first, last), stockout_flag=True)
+        .values("branch_id")
+        .annotate(n=Count("sku"))
+        .values_list("branch_id", "n")
+    )
+    return [
+        {
+            "branch_id": m.branch_id,
+            "name": names.get(m.branch_id, ""),
+            "revenue": f"{m.revenue:.2f}",
+            "units": m.units,
+            "orders": m.orders,
+            "avg_basket": f"{m.avg_basket:.2f}",
+            "growth_vs_last_year": (
+                f"{m.revenue / last_year[m.branch_id] - 1:.3f}" if last_year.get(m.branch_id) else None
+            ),
+            "stockout_days": stockouts.get(m.branch_id, 0),
+            "status": m.status,
+        }
+        for m in AggSalesMonthly.objects.filter(month=month).order_by("-revenue", "branch_id")
+    ]
+
+
+def top_skus(branch_id: str | None, first: date, last: date, limit: int) -> list[dict]:
+    """Best sellers by revenue over closed days; branch_id None is the company."""
+    sales = AggSalesDaily.objects.filter(sale_date__range=(first, last))
+    if branch_id:
+        sales = sales.filter(branch_id=branch_id)
+    top = list(
+        sales.values("sku").annotate(units=Sum("units"), revenue=Sum("revenue")).order_by("-revenue", "sku")[:limit]
+    )
+    products = {p.sku: p for p in DimProduct.objects.filter(sku__in=[t["sku"] for t in top])}
+    return [
+        {
+            "sku": t["sku"],
+            "name": products[t["sku"]].name if t["sku"] in products else "",
+            "category_name": products[t["sku"]].category_name if t["sku"] in products else "",
+            "units": t["units"],
+            "revenue": f"{t['revenue']:.2f}",
+        }
+        for t in top
     ]

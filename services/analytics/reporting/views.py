@@ -1,7 +1,6 @@
 import re
 from datetime import date, timedelta
 
-from django.db.models import Count, Sum
 from django.utils import timezone
 from rest_framework import exceptions, serializers
 from rest_framework.response import Response
@@ -10,8 +9,8 @@ from rest_framework.views import APIView
 from retail_common.api import ApiError
 from retail_common.auth import BRANCH_MANAGER, HQ_ADMIN, HasRole
 
-from .models import AggSalesDaily, AggSalesMonthly, DimBranch, DimProduct, FactStockDaily
-from .rollups import daily_sales, month_bounds, monthly_sales
+from .models import DimBranch
+from .rollups import branch_compare, daily_sales, monthly_sales, top_skus
 
 MAX_DAYS = 366
 MAX_MONTHS = 24
@@ -84,7 +83,7 @@ class SalesReportView(APIView):
         if params["grain"] == "day":
             rows = daily_sales(branch_id, *day_range(params, today), today)
         else:
-            rows = monthly_sales(branch_id, *month_range(params, today))
+            rows = monthly_sales(branch_id, *month_range(params, today), today)
         return Response({"results": rows, "count": len(rows)})
 
 
@@ -101,34 +100,7 @@ class BranchCompareView(APIView):
         query = CompareQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         month = query.validated_data.get("month") or timezone.localdate().strftime("%Y-%m")
-        year, number = map(int, month.split("-"))
-        first, last = month_bounds(month)
-        last_year = dict(
-            AggSalesMonthly.objects.filter(month=f"{year - 1}-{number:02d}").values_list("branch_id", "revenue")
-        )
-        names = dict(DimBranch.objects.values_list("branch_id", "name"))
-        stockouts = dict(
-            FactStockDaily.objects.filter(stock_date__range=(first, last), stockout_flag=True)
-            .values("branch_id")
-            .annotate(n=Count("sku"))
-            .values_list("branch_id", "n")
-        )
-        rows = [
-            {
-                "branch_id": m.branch_id,
-                "name": names.get(m.branch_id, ""),
-                "revenue": f"{m.revenue:.2f}",
-                "units": m.units,
-                "orders": m.orders,
-                "avg_basket": f"{m.avg_basket:.2f}",
-                "growth_vs_last_year": (
-                    f"{m.revenue / last_year[m.branch_id] - 1:.3f}" if last_year.get(m.branch_id) else None
-                ),
-                "stockout_days": stockouts.get(m.branch_id, 0),
-                "status": m.status,
-            }
-            for m in AggSalesMonthly.objects.filter(month=month).order_by("-revenue", "branch_id")
-        ]
+        rows = branch_compare(month)
         return Response({"month": month, "results": rows, "count": len(rows)})
 
 
@@ -159,23 +131,5 @@ class TopSkusView(APIView):
         first = params.get("from", last - timedelta(days=29))
         if not 0 <= (last - first).days < MAX_DAYS:
             raise ApiError("VALIDATION_ERROR", f"from must be on or before to, at most {MAX_DAYS} days apart")
-        sales = AggSalesDaily.objects.filter(sale_date__range=(first, last))
-        if "branch_id" in params:
-            sales = sales.filter(branch_id=params["branch_id"])
-        top = list(
-            sales.values("sku")
-            .annotate(units=Sum("units"), revenue=Sum("revenue"))
-            .order_by("-revenue", "sku")[: params["limit"]]
-        )
-        products = {p.sku: p for p in DimProduct.objects.filter(sku__in=[t["sku"] for t in top])}
-        rows = [
-            {
-                "sku": t["sku"],
-                "name": products[t["sku"]].name if t["sku"] in products else "",
-                "category_name": products[t["sku"]].category_name if t["sku"] in products else "",
-                "units": t["units"],
-                "revenue": f"{t['revenue']:.2f}",
-            }
-            for t in top
-        ]
+        rows = top_skus(params.get("branch_id"), first, last, params["limit"])
         return Response({"results": rows, "count": len(rows)})
