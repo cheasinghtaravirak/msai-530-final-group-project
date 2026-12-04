@@ -47,9 +47,8 @@ def test_totals_count_orders_refunds_and_basket_size():
     seed()
     assert history(group_by="none")["total"] == {
         "orders": 3, "units_sold": 15, "sales_amount": "21.50", "refunded_orders": 3, "units_refunded": 12,
-        "refund_amount": "19.50", "units_refunded_pct": "80.00",
-        "amount_refunded_pct": "90.70", "net_amount": "2.00", "avg_order_value": "7.17",
-        "items_per_order": "5.00",
+        "refund_amount": "19.50", "units_net": 3, "units_refunded_pct": "80.00",
+        "amount_refunded_pct": "90.70", "net_amount": "2.00", "avg_basket": "0.67", "items_per_order": "5.00",
     }  # fmt: skip
     mine = history(Scope({MINE}, TUESDAY), group_by="none")["total"]
     assert (mine["orders"], mine["refunded_orders"], mine["refund_amount"], mine["units_refunded_pct"]) == (
@@ -83,16 +82,29 @@ def test_least_refunded_lists_only_products_that_sold_and_counts_the_unrefunded(
 @pytest.mark.django_db
 def test_weekday_and_category_groups_count_each_order_once():
     seed()
-    weekdays = history(group_by="weekday", sort_by="avg_order_value")["groups"]
-    assert [(g["weekday"], g["orders"], g["avg_order_value"], g["items_per_order"]) for g in weekdays] == [
-        ("Monday", 1, "8.00", "5.00"), ("Tuesday", 2, "6.75", "5.00"),
+    weekdays = history(group_by="weekday", sort_by="avg_basket")["groups"]
+    assert [(g["weekday"], g["orders"], g["avg_basket"], g["items_per_order"]) for g in weekdays] == [
+        ("Monday", 1, "8.00", "5.00"), ("Tuesday", 2, "-3.00", "5.00"),  # Tuesday refunded more than it sold
     ]  # fmt: skip
     busiest = history(group_by="weekday", sort_by="orders", limit=1)
     assert ([g["weekday"] for g in busiest["groups"]], busiest["groups_total"]) == (["Tuesday"], 2)
 
     drinks = history(group_by="category", category="drink")["groups"]
-    assert [(g["category"], g["orders"], g["sales_amount"], g["avg_order_value"]) for g in drinks] == [
-        ("Drinks", 3, "19.50", "6.50"),
+    assert [(g["category"], g["orders"], g["sales_amount"], g["avg_basket"]) for g in drinks] == [
+        ("Drinks", 3, "19.50", "2.00"),
     ]  # fmt: skip
     with pytest.raises(ValueError):
         history(group_by="month")
+
+
+@pytest.mark.django_db
+def test_days_are_listed_oldest_first_and_all_of_them_unless_sorted_by_a_measure():
+    seed()
+    days = history(group_by="day", limit=1)
+    assert [(g["date"], g["net_amount"]) for g in days["groups"]] == [
+        (MONDAY.isoformat(), "8.00"), (TUESDAY.isoformat(), "-6.00"),
+    ]  # fmt: skip
+    busiest = history(group_by="day", sort_by="orders", limit=1)["groups"]
+    assert [g["date"] for g in busiest] == [TUESDAY.isoformat()]
+    with pytest.raises(ValueError):
+        history(group_by="product", sort_by="date")

@@ -28,7 +28,7 @@ from django.db.models import Count, F, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, ExtractIsoWeekDay
 from forecasting.models import DemandForecast, ForecastRun, SalesAnomaly
 from replenishment.models import Recommendation
-from reporting.models import AggSalesDaily, DimBranch, DimProduct, FactSalesLine, StockCurrent
+from reporting.models import DimBranch, DimProduct, FactSalesLine, StockCurrent
 
 from .llm import allowed_numbers, numbers_in
 
@@ -70,7 +70,9 @@ def list_branches(scope: Scope) -> dict:
     rows = DimBranch.objects.order_by("branch_id")
     if (ids := scope.branches(None)) is not None:
         rows = rows.filter(branch_id__in=ids)
-    return {"branches": [{"branch_id": b.branch_id, "name": b.name, "region": b.region} for b in rows]}
+    return {
+        "branches": [{"branch_id": b.branch_id, "name": b.name, "region": b.region, "status": b.status} for b in rows]
+    }
 
 
 def find_products(scope: Scope, search: str = "") -> dict:
@@ -103,54 +105,6 @@ def narrowed(rows, scope: Scope, branch_id: str | None, sku: str | None, categor
     return rows
 
 
-GROUPS = {"branch": "branch_id", "product": "sku", "day": "sale_date"}
-
-
-def sales(
-    scope: Scope,
-    date_from: str | None = None,
-    date_to: str | None = None,
-    branch_id: str | None = None,
-    sku: str | None = None,
-    category: str | None = None,
-    group_by: str = "branch",
-) -> dict:
-    """Revenue, units and orders from agg_sales_daily, totalled and broken down by branch, product, category or day."""
-    start, end = period(scope, date_from, date_to)
-    products = {p.sku: p for p in DimProduct.objects.all()}
-    rows = AggSalesDaily.objects.filter(sale_date__range=(start, end))
-    rows = narrowed(rows, scope, branch_id, sku, category, products)
-    total = rows.aggregate(revenue=Sum("revenue"), units=Sum("units"), orders=Sum("order_count"))
-    sums = {"revenue": Sum("revenue"), "units": Sum("units"), "orders": Sum("order_count")}
-    if group_by == "category":
-        by_category: dict[str, dict] = {}
-        for row in rows.values("sku").annotate(**sums):
-            name = products[row["sku"]].category_name if row["sku"] in products else "Unknown"
-            group = by_category.setdefault(name, {"category": name, "revenue": Decimal(0), "units": 0, "orders": 0})
-            for key in ("revenue", "units", "orders"):
-                group[key] += row[key]
-        groups = sorted(by_category.values(), key=lambda g: g["revenue"], reverse=True)
-    else:
-        key = GROUPS.get(group_by, "branch_id")
-        order = "sale_date" if key == "sale_date" else "-revenue"
-        groups = list(rows.values(key).annotate(**sums).order_by(order))
-        for group in groups:
-            if key == "sku" and group["sku"] in products:
-                group["name"] = products[group["sku"]].name
-    for group in groups:
-        group["revenue"] = money(group["revenue"])
-        if "sale_date" in group:
-            group["sale_date"] = group["sale_date"].isoformat()
-    return {
-        "date_from": start.isoformat(),
-        "date_to": end.isoformat(),
-        "total": {"revenue": money(total["revenue"]), "units": total["units"] or 0, "orders": total["orders"] or 0},
-        "group_by": group_by,
-        "groups": groups[: MAX_ROWS if group_by != "day" else MAX_DAYS],
-        "groups_total": len(groups),
-    }
-
-
 SALE = Q(entry_type=FactSalesLine.EntryType.SALE)
 REFUND = Q(entry_type=FactSalesLine.EntryType.REFUND)
 LINE_SUMS = {
@@ -160,8 +114,9 @@ LINE_SUMS = {
     "refunded_orders": Count("order_id", distinct=True, filter=REFUND),
     "units_refunded": Sum("qty", filter=REFUND),  # refund lines are negative
     "refund_amount": Sum("net_amount", filter=REFUND),
+    "units_net": Sum("qty"),  # sold less refunded, as the dashboard counts units
 }
-HISTORY_METRICS = (*LINE_SUMS, "units_refunded_pct", "amount_refunded_pct", "net_amount", "avg_order_value",
+HISTORY_METRICS = (*LINE_SUMS, "units_refunded_pct", "amount_refunded_pct", "net_amount", "avg_basket",
                    "items_per_order")  # fmt: skip
 REFUND_METRICS = ("refunded_orders", "units_refunded", "refund_amount", "units_refunded_pct", "amount_refunded_pct")
 # ponytail: one lookup per line, about 0.2 s a month and 1.2 s for 13 months locally; join dim_product if it grows.
@@ -189,8 +144,8 @@ def history_metrics(sums: dict) -> dict:
         "refunded_orders": sums["refunded_orders"], "units_refunded": refunded, "refund_amount": money(refunded_amount),
         "units_refunded_pct": ratio(refunded, sold, 100),
         "amount_refunded_pct": ratio(refunded_amount, sold_amount, 100),
-        "net_amount": money(sold_amount - refunded_amount),
-        "avg_order_value": ratio(sold_amount, orders), "items_per_order": ratio(sold, orders),
+        "units_net": sums["units_net"] or 0, "net_amount": money(sold_amount - refunded_amount),
+        "avg_basket": ratio(sold_amount - refunded_amount, orders), "items_per_order": ratio(sold, orders),
     }  # fmt: skip
 
 
@@ -202,15 +157,19 @@ def sales_history(
     sku: str | None = None,
     category: str | None = None,
     group_by: str = "product",
-    sort_by: str = "sales_amount",
+    sort_by: str | None = None,
     order: str = "desc",
     limit: int = 10,
 ) -> dict:
-    """Orders, units, refunds and basket size from the sale and refund lines, totalled and grouped."""
+    """Orders, units, refunds and basket size from the sale and refund lines, totalled and grouped.
+    Days are listed oldest first, all of them, unless sort_by names a measure."""
     if group_by != "none" and group_by not in HISTORY_GROUPS:
         raise ValueError(f"group_by must be one of: {', '.join(HISTORY_GROUPS)}, none")
-    if sort_by not in HISTORY_METRICS:
-        raise ValueError(f"sort_by must be one of: {', '.join(HISTORY_METRICS)}")
+    sort_by = sort_by or ("date" if group_by == "day" else "sales_amount")
+    if sort_by == "date" and group_by != "day":
+        raise ValueError("sort_by date needs group_by day")
+    if sort_by not in (*HISTORY_METRICS, "date"):
+        raise ValueError(f"sort_by must be one of: {', '.join(HISTORY_METRICS)}, date")
     if order not in ("desc", "asc"):
         raise ValueError("order must be desc or asc")
     if not 1 <= (limit := int(limit)) <= MAX_ROWS:
@@ -229,8 +188,12 @@ def sales_history(
     if order == "asc" and sort_by in REFUND_METRICS:
         # "Least refunded" means least among what sold and was refunded; the rest are counted, not listed.
         groups = [(k, g) for k, g in groups if g["units_sold"] > 0 and g["refunded_orders"] > 0]
-    sign = -1 if order == "desc" else 1
-    groups.sort(key=lambda kg: (sign * Decimal(kg[1][sort_by]), kg[0]))
+    if sort_by == "date":
+        order, limit = "asc", MAX_DAYS
+        groups.sort(key=lambda kg: kg[0])
+    else:
+        sign = -1 if order == "desc" else 1
+        groups.sort(key=lambda kg: (sign * Decimal(kg[1][sort_by]), kg[0]))
     return {
         "date_from": start.isoformat(),
         "date_to": end.isoformat(),
@@ -244,17 +207,28 @@ def sales_history(
     }
 
 
-def stock(scope: Scope, branch_id: str | None = None, sku: str | None = None) -> dict:
-    """Current on-hand and on-order units, lowest first, with how many lines are out of stock."""
+def stock(scope: Scope, branch_id: str | None = None, sku: str | None = None, low_threshold: int | None = None) -> dict:
+    """Current on-hand and on-order units, lowest first, with counts over every line: running low (at or below
+    the threshold, as the Stock card counts), below zero and out of stock."""
+    if low_threshold is None:
+        low_threshold = settings.LOW_STOCK_THRESHOLD
+    if not isinstance(low_threshold, int) or isinstance(low_threshold, bool) or low_threshold < 0:
+        raise ValueError("low_threshold must be a whole number, 0 or more")
     rows = StockCurrent.objects.all()
     if (ids := scope.branches(branch_id)) is not None:
         rows = rows.filter(branch_id__in=ids)
     if sku:
         rows = rows.filter(sku=sku)
     names = dict(DimProduct.objects.values_list("sku", "name"))
-    summary = rows.aggregate(lines=Count("pk"), out_of_stock=Count("pk", filter=Q(on_hand__lte=0)))
+    counts = rows.aggregate(
+        lines=Count("pk"),
+        running_low=Count("pk", filter=Q(on_hand__lte=low_threshold)),
+        below_zero=Count("pk", filter=Q(on_hand__lt=0)),
+        out_of_stock=Count("pk", filter=Q(on_hand__lte=0)),
+    )
     return {
-        **summary,
+        "low_threshold": low_threshold,
+        **counts,
         "lowest": [
             {
                 "branch_id": r.branch_id,
@@ -285,7 +259,7 @@ def reorders(scope: Scope, branch_id: str | None = None) -> dict:
                 "suggested_qty": r.suggested_qty,
                 "reason": r.reason,
             }
-            for r in rows.order_by("-suggested_qty")[:MAX_ROWS]
+            for r in rows.order_by("-suggested_qty", "branch_id", "sku")[:MAX_ROWS]
         ],  # fmt: skip
     }
 
@@ -482,33 +456,41 @@ CHART_SCHEMA = {
 
 DATE = "YYYY-MM-DD"
 TOOLS = {
-    "list_branches": Tool(list_branches, "Branches the user can see: id, name and region.", props()),
+    "list_branches": Tool(list_branches, "Branches the user can see: id, name, region and status (OPEN or CLOSED).",
+                          props()),
     "find_products": Tool(find_products, "Find products by name, SKU or category; returns SKU, name, category.",
                           props(search="Words to match; empty lists the first products")),
-    "sales": Tool(sales, "Revenue, units and orders for a period, totalled and grouped by branch, product, category or "
-                  "day. Dates default to today. Omit branch_id for all branches the user can see.",
-                  props(date_from=DATE, date_to=DATE, branch_id="e.g. BR-01", sku="one product", category="category "
-                        "name", group_by="branch, product, category or day")),
     "sales_history": Tool(sales_history,
                           "Orders, units sold, refunds and basket size from the individual sale and refund lines "
                           "(what the Sales history page lists), totalled and grouped by product, category, branch, "
                           "day or weekday, sorted by any measure. Use it for refunds (most or least refunded, "
                           "refunded amount, refunded orders, units_refunded_pct = share of units refunded, "
                           "amount_refunded_pct = share of money refunded; say which one you quote), order counts, "
-                          "average order value, items per order and the busiest days or weekdays; use sales for "
-                          "revenue and unit trends. A refund counts on the day it was made. With order asc on a "
+                          "average basket, items per order and the busiest days or weekdays, and for any revenue or "
+                          "unit trend. It reads the individual lines, so today is included. net_amount is revenue as "
+                          "the dashboard shows it (sales minus refunds); units_net is units net of refunds; orders "
+                          "counts distinct sale orders; avg_basket = net_amount / orders. group_by day lists every "
+                          "day oldest first unless sort_by names a measure. For figures the dashboard page already "
+                          "shows, call dashboard instead. A refund counts on the day it was made. With order asc on a "
                           "refund measure only groups that sold and had a refund are listed; groups_with_no_refunds "
                           "counts the groups with none.",
                           {"type": "object", "properties": {
                               **props(date_from=DATE, date_to=DATE, branch_id="e.g. BR-01", sku="one product",
                                       category="category name")["properties"],
                               "group_by": {"enum": [*HISTORY_GROUPS, "none"], "description": "default product"},
-                              "sort_by": {"enum": list(HISTORY_METRICS), "description": "default sales_amount"},
+                              "sort_by": {"enum": [*HISTORY_METRICS, "date"],
+                                          "description": "default sales_amount; date (oldest first) for group_by day"},
                               "order": {"enum": ["desc", "asc"], "description": "default desc"},
                               "limit": {"type": "integer", "minimum": 1, "maximum": MAX_ROWS,
                                         "description": "groups to list, default 10"}}}),
-    "stock": Tool(stock, "Current stock: lines counted, lines out of stock, and the lowest on-hand lines.",
-                  props(branch_id="e.g. BR-01", sku="one product")),
+    "stock": Tool(stock, "Current stock from Analytics' copy of Inventory (it can lag the Stock page by seconds): "
+                  "lines counted, running_low (on hand at or below low_threshold, so it includes lines below zero), "
+                  "below_zero, out_of_stock (on hand 0 or less) and the lowest lines. The counts cover every line, "
+                  "not only the ones listed. Leave low_threshold out unless the user names one.",
+                  {"type": "object", "properties": {
+                      **props(branch_id="e.g. BR-01", sku="one product")["properties"],
+                      "low_threshold": {"type": "integer", "minimum": 0,
+                                        "description": "default is the shop's setting"}}}),
     "reorders": Tool(reorders, "Pending reorder and transfer suggestions, largest first, with the reason.",
                      props(branch_id="e.g. BR-01")),
     "sales_alerts": Tool(sales_alerts, "Open sales alerts: products selling below the forecast's low end two or "
