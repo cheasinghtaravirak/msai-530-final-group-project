@@ -14,7 +14,9 @@ export interface Tender {
 }
 
 export type Failure =
-  { kind: "prices_changed" } | { kind: "item"; sku: string; message: string } | { kind: "error"; message: string };
+  | { kind: "prices_changed" }
+  | { kind: "item"; sku: string; message: string; outOfStock?: boolean }
+  | { kind: "error"; message: string };
 
 // unconfirmed: frozen until a retry under the same orderId is answered; the server replays a known orderId.
 export type Sale =

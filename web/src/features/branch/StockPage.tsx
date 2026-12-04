@@ -316,7 +316,8 @@ function AdjustForm({ branchId, row, onDone }: { branchId: string; row: StockRow
   const [note, setNote] = useState("");
   const [adjustmentId] = useState(() => crypto.randomUUID());
   const qty = typeof delta === "number" ? delta : NaN;
-  const valid = Number.isInteger(qty) && qty !== 0 && note.trim() !== "";
+  const belowZero = qty < 0 && row.on_hand + qty < 0;
+  const valid = Number.isInteger(qty) && qty !== 0 && !belowZero && note.trim() !== "";
   const adjust = useMutation({
     mutationFn: () =>
       api<StockRow>("/inventory/adjustments", {
@@ -363,6 +364,7 @@ function AdjustForm({ branchId, row, onDone }: { branchId: string; row: StockRow
           value={delta}
           onChange={setDelta}
           description={Number.isInteger(qty) && qty !== 0 ? `On hand becomes ${row.on_hand + qty}` : undefined}
+          error={belowZero ? `Only ${Math.max(row.on_hand, 0)} on hand. Stock cannot go below zero.` : undefined}
         />
         <TextInput
           label="Note"

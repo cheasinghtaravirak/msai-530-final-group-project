@@ -185,6 +185,7 @@ services:
       SERVICE_NAME: order
       DATABASE_URL: postgres://order_svc:${ORDER_DB_PASSWORD:-order}@postgres:5432/order_db
       CATALOG_URL: http://catalog:8000
+      INVENTORY_URL: http://inventory:8000
     healthcheck: *django-healthcheck
     depends_on: *after-infra
 

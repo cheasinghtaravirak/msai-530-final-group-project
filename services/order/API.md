@@ -58,6 +58,7 @@ Served only from `product_cache` and `price_cache`, so the POS keeps selling whe
 - `cashier_id` comes from the token, not the body. `channel` is always `POS`.
 - A sale at a branch that Order knows is closed is rejected with 409 `BRANCH_CLOSED`. Order keeps a `branch_ref` copy fed by `branch.upserted`, because a closed branch's staff hold valid tokens until they expire.
 - The order is saved `COMPLETED`, with `sale_date` set to the date in the business time zone (`Asia/Phnom_Penh`, the only zone a branch may have), in the same transaction as the `order.completed` outbox row.
+- Before that transaction commits, Order asks Inventory to take the stock: `POST http://inventory:8000/internal/sales` (S9, 500 ms timeout, `X-Service-Token`). If a SKU has less on hand than the order asks for (summed over its lines), the sale is refused with 409 `INSUFFICIENT_STOCK` and nothing is stored. The message names the first short item, `Only 5 of Coca-Cola 330 ml in stock, 6 asked for` or `No Coca-Cola 330 ml in stock`, and `details` is `{"sku", "requested", "on_hand", "shortages": [{"sku", "requested", "on_hand"}]}`. Any other answer, a timeout or a connection error lets the sale through (logged as `stock not checked for order …`). Inventory then deducts it from the `order.completed` event, and stock may go negative.
 
 Response, the order shape that every endpoint below returns too:
 

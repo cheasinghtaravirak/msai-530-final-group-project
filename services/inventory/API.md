@@ -10,7 +10,7 @@ Conventions from `docs/implementation-plan.md` §3 apply to every endpoint:
 - Errors are `{"error": {"code": "...", "message": "...", "details": {}}}`.
 - Calls send `Authorization: Bearer <JWT>`. A manager can act only on branches in their token.
 
-Every change to `on_hand` writes one `stock_movement` row in the same transaction, and publishes `stock.adjusted`. A purchase order changes only `on_order`: it publishes `stock.adjusted` too, but writes no movement. `on_hand` may go negative: a sale is never refused because the count is wrong.
+Every change to `on_hand` writes one `stock_movement` row in the same transaction, and publishes `stock.adjusted`. A purchase order changes only `on_order`: it publishes `stock.adjusted` too, but writes no movement. Order asks Inventory before it commits a sale (`POST /internal/sales`, S9), and a sale that asks for more than `on_hand` is refused. `on_hand` can still go negative in one case: a sale Inventory was not asked about because it could not be reached. The `order.completed` handler deducts that sale without a check, because the sale has already happened. An adjustment can never take `on_hand` below zero.
 
 The **Phase** column says which phase of the implementation plan built the endpoint. Transfers are deferred (design doc §13.2). Their tables exist, but the endpoints are not built.
 
@@ -23,6 +23,7 @@ The **Phase** column says which phase of the implementation plan built the endpo
 | `POST /adjustments` | 3 (built) | `BRANCH_MANAGER` |
 | `POST /receipts` | 3 ad hoc, 4 against a PO (built) | `BRANCH_MANAGER` |
 | `GET /purchase-orders?branch_id=&status=` | 4 (built) | `BRANCH_MANAGER` |
+| `POST /internal/sales` | built | service token (Order S9), not routed by the gateway |
 | `GET /transfers`, `POST /transfers` | deferred | `BRANCH_MANAGER` |
 | `POST /transfers/{transfer_id}/ship` | deferred | `BRANCH_MANAGER` |
 | `POST /transfers/{transfer_id}/receive` | deferred | `BRANCH_MANAGER` |
@@ -80,7 +81,7 @@ The ledger for one SKU at one branch, newest first, paginated:
 {"adjustment_id": "3f2b…", "branch_id": "BR-04", "sku": "COKE-330", "qty_delta": -3, "note": "Count after breakage"}
 ```
 
-`qty_delta` is non-zero, from -100000 to 100000. `note` is optional, at most 500 characters. Writes an `ADJUST` movement, updates `on_hand`, and returns the new stock row with 201, in the `GET /stock` row shape. A SKU that Inventory does not know returns 404 `UNKNOWN_SKU`, with the SKU in `details.skus`.
+`qty_delta` is non-zero, from -100000 to 100000. `note` is optional, at most 500 characters. Writes an `ADJUST` movement, updates `on_hand`, and returns the new stock row with 201, in the `GET /stock` row shape. A SKU that Inventory does not know returns 404 `UNKNOWN_SKU`, with the SKU in `details.skus`. A negative `qty_delta` that would take `on_hand` below zero returns 409 `INSUFFICIENT_STOCK` (`Only 3 on hand`, `details: {"sku", "on_hand"}`) and writes nothing. A positive `qty_delta` is never refused, so a negative count can always be corrected upward.
 
 `adjustment_id` is a UUID the client generates once per adjustment and sends again on every retry. It becomes the movement's `source_ref`. A second POST with the same `adjustment_id` writes nothing and returns 200 with the SKU's current stock row, whatever its other fields say, so a retry after a network error never adjusts twice. The same `adjustment_id` at another branch returns 409 `ADJUSTMENT_ID_CONFLICT`.
 
@@ -126,6 +127,26 @@ Returns 201:
 }
 ```
 
+## POST /internal/sales
+
+S9. Order calls this inside the transaction that stores a sale, just before it commits. Needs `X-Service-Token`. The gateway refuses every `/internal/` path, so a browser cannot reach it.
+
+```json
+{"order_id": "6f1c…", "branch_id": "BR-04", "occurred_at": "2026-11-26T14:03:22+07:00",
+ "lines": [{"line_no": 1, "sku": "COKE-330", "qty": 4}, {"line_no": 2, "sku": "COKE-330", "qty": 2}]}
+```
+
+Deducts every line or none. The stock rows are locked in SKU order, and the quantities of one SKU are summed over the order's lines. A SKU with no stock row counts as 0 on hand.
+
+- Enough stock: writes one `SALE` movement per line, under `(order_id, line_no)` as the `order.completed` handler would, publishes `stock.adjusted` per line, and returns 200 `{"deducted": true}`. The later `order.completed` event then finds the movements and changes nothing.
+- The same `order_id` again (a retry, or after its `order.completed` event): writes nothing and returns 200 `{"deducted": false}`.
+- Not enough stock: writes nothing and returns 409 `INSUFFICIENT_STOCK`, with every short SKU in `details.shortages`:
+
+```json
+{"error": {"code": "INSUFFICIENT_STOCK", "message": "Not enough stock for this sale",
+           "details": {"shortages": [{"sku": "COKE-330", "requested": 6, "on_hand": 5}]}}}
+```
+
 ## Transfers (deferred)
 
 Not built. The design: `POST /transfers {from_branch_id, to_branch_id, lines: [{sku, qty}]}` creates a transfer in `REQUESTED`. `ship` writes `TRANSFER_OUT` movements at the source and sets `SHIPPED`. `receive` writes `TRANSFER_IN` movements at the destination and sets `RECEIVED`.
@@ -136,7 +157,7 @@ Not built. The design: `POST /transfers {from_branch_id, to_branch_id, lines: [{
 |---|---|---|---|
 | `branch.upserted` (E1) | consumes | 1 (built) | Upsert `branch_ref` |
 | `product.upserted` (E2) | consumes | 2 (built) | Upsert `sku_ref`. `active` is `status == "ACTIVE"`. |
-| `order.completed` (E5) | consumes | 3 (built) | One `SALE` movement per line (`-qty`) |
+| `order.completed` (E5) | consumes | 3 (built) | One `SALE` movement per line (`-qty`), never refused. A sale S9 already deducted is skipped by the movement's `UNIQUE` key. |
 | `order.refunded` (E6) | consumes | 3 (built) | One `REFUND` movement per line (`+qty`) |
 | `replenishment.approved` (E8) | consumes | 4 (REORDER, built), deferred (TRANSFER) | REORDER: create a PO with one line and raise `on_order`, publishing `stock.adjusted` with `qty_delta` 0 and `reason` `PURCHASE_ORDER` (no movement is written). TRANSFER is logged and skipped. A repeat is skipped by `recommendation_id`, which is also `UNIQUE`. |
 | `stock.adjusted` (E7) | publishes | 3 (built) | After every stock change. Payload in design doc §6.3. |

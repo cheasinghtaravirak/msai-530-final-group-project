@@ -1,8 +1,8 @@
 """The selling path end to end through the gateway (implementation plan §13), in about 30 seconds.
 
-A cashier looks up an item and sells one; the manager watches stock drop and "today so far" grow,
-then refunds the sale and watches stock come back. Every sale it makes stays in the Kafka history,
-so run it before a merge, not in a loop.
+A cashier looks up an item, is refused a sale of one more than is on hand, and sells one; the manager
+watches stock drop and "today so far" grow, then refunds the sale and watches stock come back.
+Every sale it makes stays in the Kafka history, so run it before a merge, not in a loop.
 
     python scripts/smoke.py                                   # gateway on http://localhost:8080
     python scripts/smoke.py --base-url http://localhost:8090/api --branch BR-02
@@ -73,6 +73,20 @@ def main() -> None:
         return Decimal(row["revenue"]), row["orders"]
 
     stock_before, (revenue_before, orders_before) = on_hand(), today()
+    too_many = max(stock_before, 0) + 1
+    oversell = {
+        "order_id": str(uuid.uuid4()),
+        "branch_id": branch,
+        "lines": [{"sku": sku, "qty": too_many}],
+        "payments": [{"method": "CASH", "amount": str(Decimal(item["unit_price"]) * too_many)}],
+    }
+    try:
+        cashier("POST", "/order/orders", oversell)
+        raise SystemExit(f"FAIL selling {too_many} with {stock_before} on hand went through")
+    except SystemExit as refused:
+        assert "-> 409" in str(refused) and "INSUFFICIENT_STOCK" in str(refused), refused
+    assert on_hand() == stock_before, "a refused sale moves no stock"
+    print(f"ok   selling {too_many} with {stock_before} on hand was refused (409 INSUFFICIENT_STOCK)")
     sale = {
         "order_id": str(uuid.uuid4()),
         "branch_id": branch,
