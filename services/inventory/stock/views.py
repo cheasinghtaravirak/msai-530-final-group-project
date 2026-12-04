@@ -55,7 +55,7 @@ class StockQuery(serializers.Serializer):
     sku = serializers.CharField(max_length=SKU_MAX_LENGTH, required=False)
     q = serializers.CharField(max_length=100, required=False)
     low_only = serializers.BooleanField(default=False)
-    negative_only = serializers.BooleanField(default=False)
+    out_of_stock_only = serializers.BooleanField(default=False)
 
 
 class StockView(APIView):
@@ -74,8 +74,8 @@ class StockView(APIView):
             levels = levels.filter(Q(sku__icontains=q) | Q(sku__in=named))
         if params["low_only"]:
             levels = levels.filter(on_hand__lte=settings.LOW_STOCK_THRESHOLD)
-        if params["negative_only"]:
-            levels = levels.filter(on_hand__lt=0)
+        if params["out_of_stock_only"]:
+            levels = levels.filter(on_hand__lte=0)
         return paginated(request, self, levels, stock_rows)
 
 
