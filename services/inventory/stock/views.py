@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from refs.models import SkuRef
@@ -10,7 +11,7 @@ from retail_common.api import ApiError, Pagination
 from retail_common.auth import BRANCH_MANAGER, HasRole, IsInternalService
 from retail_common.models import SKU_MAX_LENGTH
 
-from .ledger import Cause, InsufficientStock, deduct_sale, move_stock
+from .ledger import Cause, InsufficientStock, deduct_sale, locked_on_hand, move_stock
 from .models import MovementReason, StockLevel, StockMovement
 
 
@@ -137,15 +138,25 @@ class AdjustmentsView(APIView):
         if replay := replayed_adjustment(adjustment_id, data["branch_id"]):
             return replay
         require_known_skus([data["sku"]])
-        level = move_stock(
-            data["branch_id"],
-            data["sku"],
-            data["qty_delta"],
-            Cause(MovementReason.ADJUST, adjustment_id, 1),
-            timezone.localtime(),
-            note=data["note"],
-            created_by=request.user.id,
-        )
+        with transaction.atomic():
+            if data["qty_delta"] < 0:
+                on_hand = locked_on_hand(data["branch_id"], [data["sku"]]).get(data["sku"], 0)
+                if on_hand + data["qty_delta"] < 0:
+                    raise ApiError(
+                        "INSUFFICIENT_STOCK",
+                        f"Only {on_hand} on hand",
+                        status=status.HTTP_409_CONFLICT,
+                        details={"sku": data["sku"], "on_hand": on_hand},
+                    )
+            level = move_stock(
+                data["branch_id"],
+                data["sku"],
+                data["qty_delta"],
+                Cause(MovementReason.ADJUST, adjustment_id, 1),
+                timezone.localtime(),
+                note=data["note"],
+                created_by=request.user.id,
+            )
         if level is None:
             return replayed_adjustment(adjustment_id, data["branch_id"])
         return Response(stock_rows([level])[0], status=status.HTTP_201_CREATED)

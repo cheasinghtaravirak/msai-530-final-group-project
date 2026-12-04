@@ -156,11 +156,13 @@ def test_stock_list_filters_low_and_negative(manager):
 
 
 def test_adjustment_writes_an_adjust_movement_with_its_author(manager):
+    stock(COLA, 10)
+
     response = manager.post("/adjustments", adjustment(qty_delta=-3, note="Breakage"), format="json")
 
     assert response.status_code == 201
-    assert response.json() == {"sku": COLA, "name": "Test cola", "on_hand": -3, "on_order": 0, "low": True}
-    [movement] = manager.get(f"/stock/{BRANCH}/{COLA}/movements").json()["results"]
+    assert response.json() == {"sku": COLA, "name": "Test cola", "on_hand": 7, "on_order": 0, "low": False}
+    movement, _seeded = manager.get(f"/stock/{BRANCH}/{COLA}/movements").json()["results"]
     assert movement | {"movement_id": None, "source_ref": None, "occurred_at": None} == {
         "movement_id": None,
         "qty_delta": -3,
@@ -233,6 +235,7 @@ def test_a_sku_longer_than_40_characters_is_refused(manager):
 
 
 def test_an_adjustment_sent_twice_moves_stock_once(manager):
+    stock(COLA, 2)
     body = adjustment(qty_delta=-2)
 
     first = manager.post("/adjustments", body, format="json")
@@ -244,7 +247,7 @@ def test_an_adjustment_sent_twice_moves_stock_once(manager):
     assert (first.status_code, again.status_code, elsewhere.status_code) == (201, 200, 409)
     assert again.json() == first.json()
     assert StockMovement.objects.filter(source_ref=body["adjustment_id"]).count() == 1
-    assert on_hand(COLA) == -2
+    assert on_hand(COLA) == 0
 
 
 def test_a_receipt_sent_twice_receives_once(manager):
@@ -310,3 +313,28 @@ def test_selling_needs_the_service_token():
     assert sell(str(uuid.uuid4()), [(COLA, 1)], token="wrong").status_code == 403
     assert client_for(BRANCH_MANAGER).post("/internal/sales", {}, format="json").status_code == 403
     assert on_hand(COLA) == 5
+
+
+def test_an_adjustment_cannot_take_stock_below_zero(manager):
+    stock(COLA, 3)
+
+    too_many = manager.post("/adjustments", adjustment(qty_delta=-4), format="json")
+    none_there = manager.post("/adjustments", adjustment(sku=BREAD, qty_delta=-1), format="json")
+    all_of_it = manager.post("/adjustments", adjustment(qty_delta=-3), format="json")
+
+    assert too_many.status_code == 409
+    assert too_many.json()["error"]["code"] == "INSUFFICIENT_STOCK"
+    assert too_many.json()["error"]["details"] == {"sku": COLA, "on_hand": 3}
+    assert none_there.json()["error"]["details"] == {"sku": BREAD, "on_hand": 0}
+    assert all_of_it.status_code == 201
+    assert on_hand(COLA) == 0
+    assert not StockLevel.objects.filter(branch_id=BRANCH, sku=BREAD).exists()
+
+
+def test_a_negative_count_can_always_be_corrected_upward(manager):
+    stock(COLA, -4)
+
+    response = manager.post("/adjustments", adjustment(qty_delta=1), format="json")
+
+    assert response.status_code == 201
+    assert on_hand(COLA) == -3
