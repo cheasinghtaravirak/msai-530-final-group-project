@@ -1,10 +1,29 @@
 # Multi-Branch Shop Order Management System
 
-Advanced Programming group project: a microservices redesign of a multi-branch retail system, with reporting, forecasting and an LLM assistant.
+Advanced Programming group project (MSAI-530), team **Works On My Container**: a microservices redesign of a multi-branch retail system, with reporting, forecasting and an LLM assistant. Five Django services, one database each, connected by Kafka events, with a React staff app.
 
-- **Design:** [docs/reduced-scope/option-a-staff-app.md](docs/reduced-scope/option-a-staff-app.md)
-- **Plan and task list:** [docs/implementation-plan.md](docs/implementation-plan.md)
-- **Brief:** [docs/instruction.md](docs/instruction.md)
+## Submission
+
+| Required | Where to find it |
+|---|---|
+| **Complete source code** | This repository: [`services/`](services) (the five services), [`libs/retail_common`](libs/retail_common) (shared library), [`web/`](web) (React app), [`infra/`](infra), [`seed/`](seed), [`scripts/`](scripts). See [Repository layout](#repository-layout). |
+| **Architecture diagrams** | [docs/diagrams](docs/diagrams): 12 diagrams as PNG and SVG. The table below links each one. |
+| **Technical documentation** | [Design document](docs/reduced-scope/option-a-staff-app.md) (all five tasks) · API reference per service: [Admin](services/admin/API.md), [Catalog](services/catalog/API.md), [Inventory](services/inventory/API.md), [Order](services/order/API.md), [Analytics](services/analytics/API.md) · [Deployment guide](docs/deploy-railway.md) · [Implementation plan](docs/implementation-plan.md) |
+| **Presentation slides** | [docs/presentation/works-on-my-container.pptx](docs/presentation/works-on-my-container.pptx) |
+| **Working system demonstration** | Live: [Deployment](#deployment). On a laptop: [Run it](#run-it), then [Demo walkthrough](#demo-walkthrough) and [Failure demos](#failure-demos). |
+
+## The five tasks
+
+| Task | Design document | Diagrams | Slides |
+|---|---|---|---|
+| 1. Service decomposition | [§4 Services](docs/reduced-scope/option-a-staff-app.md#4-services) | [Architecture](docs/diagrams/01-architecture-overview.png) | 6 |
+| 2. Database conceptual design | [§5 Database design](docs/reduced-scope/option-a-staff-app.md#5-database-design) | [admin](docs/diagrams/02-admin-db.png) · [catalog](docs/diagrams/03-catalog-db.png) · [inventory](docs/diagrams/04-inventory-db.png) · [order](docs/diagrams/05-order-db.png) · analytics [1](docs/diagrams/06-analytics-db.png), [2](docs/diagrams/07-analytics-db-2.png), [3](docs/diagrams/08-analytics-db-3.png) · [cross-service references](docs/diagrams/09-how-services-reference-each-other-s-data.png) | 7 |
+| 3. Service communication matrix | [§6 Communication matrix](docs/reduced-scope/option-a-staff-app.md#6-communication-matrix) (the matrix, every REST call and event with its fields and trigger) | [POS sale flow](docs/diagrams/10-pos-sale.png) · [reorder flow](docs/diagrams/11-nightly-reorder-and-approval.png) | 8 |
+| 4. Data pipeline and aggregation | [§8 Data pipeline and aggregation](docs/reduced-scope/option-a-staff-app.md#8-data-pipeline-and-aggregation) | [Data pipeline](docs/diagrams/12-data-pipeline-and-aggregation.png) | 9 |
+| 5. AI and reporting integration | [§9 Reporting and forecasting](docs/reduced-scope/option-a-staff-app.md#9-reporting-and-forecasting) | [Reorder flow](docs/diagrams/11-nightly-reorder-and-approval.png) | 10–13 |
+| Design rationale: consistency, failure handling, scalability, trade-offs | [§11 Failure handling and design rationale](docs/reduced-scope/option-a-staff-app.md#11-failure-handling-and-design-rationale) | | 14–15 |
+
+What is built and what is design only: [design document §13.2](docs/reduced-scope/option-a-staff-app.md#132-demo-priority). The assignment brief is in [docs/instruction.md](docs/instruction.md).
 
 ## Run it
 
@@ -17,7 +36,7 @@ docker compose up -d --build       # first build takes a few minutes
 docker compose run --rm seed       # demo data: about 5 minutes, safe to run again
 ```
 
-`seed` creates the branches, users, products, prices and suppliers through the APIs, loads about 6 months of sales history, then runs the nightly jobs once (day close, forecast, reorder suggestions, briefings), so every screen has data.
+`seed` creates the branches, users, products, prices and suppliers through the APIs, loads about 6 months of sales history, then runs the nightly jobs once (day close, forecast, sales alerts, reorder suggestions, briefings), so every screen has data. With a Claude token in `.env`, the briefing step also asks Claude for up to 100 "Why?" explanations, so allow about 15 minutes.
 
 | URL | What |
 |---|---|
@@ -26,7 +45,7 @@ docker compose run --rm seed       # demo data: about 5 minutes, safe to run aga
 
 Port 8080 taken? Set `GATEWAY_PORT=8090` in `.env` and use http://localhost:8090. Port 8081 taken (an Expo or Metro dev server uses it)? Set `KAFKA_UI_PORT=8082` and use http://localhost:8082 for Kafka UI.
 
-**LLM.** Briefings and "Why?" explanations use Claude through the Claude Agent SDK, billed to your Claude plan (Pro, Max, Ultra, Team or Enterprise). Run `claude setup-token`, put the token in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, and run `docker compose up -d` again. The model is `CLAUDE_MODEL` (default `claude-opus-5-5`). The token is personal: use it only on your own machine. Without one, set `LLM_PROVIDER=fake`: the text then comes from the code template, checked the same way. `LLM_PROVIDER=ollama` still works with Ollama on the host.
+**LLM.** Briefings, "Why?" explanations and the AI analyst use Claude through the Claude Agent SDK, billed to your Claude plan (Pro, Max, Ultra, Team or Enterprise). Run `claude setup-token`, put the token in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, and run `docker compose up -d` again. The model is `CLAUDE_MODEL` (default `claude-opus-5-5`). The token is personal: use it only on your own machine. Without one, set `LLM_PROVIDER=fake`: the text then comes from the code template, checked the same way. `LLM_PROVIDER=ollama` still works with Ollama on the host. The AI analyst always uses Claude, so it needs the token whatever the provider.
 
 Check that everything is up:
 
@@ -36,7 +55,7 @@ curl http://localhost:8080/api/analytics/health
 python scripts/smoke.py                              # sell, watch stock and sales update, refund (~30 s)
 ```
 
-**Deploying.** To run it on Railway instead of your laptop, see [docs/deploy-railway.md](docs/deploy-railway.md).
+**Deployed.** The same images also run on Railway: see [Deployment](#deployment).
 
 ## Demo accounts
 
@@ -44,8 +63,8 @@ Every password is `demo1234`.
 
 | Email | Role | Sees |
 |---|---|---|
-| `hq@demo.local` | HQ admin | Company dashboard (briefing, branch comparison, best sellers), branches, products, scheduled jobs |
-| `manager.br01@demo.local` … `manager.br05@demo.local` | Branch manager | Branch dashboard, stock, sales history, reorder suggestions, forecast, purchase orders, POS |
+| `hq@demo.local` | HQ admin | Company dashboard (briefing, branch comparison, best sellers), branches, users, products, scheduled jobs, AI analyst |
+| `manager.br01@demo.local` … `manager.br05@demo.local` | Branch manager | Branch dashboard (briefing, sales alerts), AI analyst, stock, sales history, reorder suggestions, forecast, purchase orders, POS |
 | `cashier.br01@demo.local` … `cashier.br05@demo.local` | Cashier | POS and today's sales |
 
 Branches: BR-01 Riverside, BR-02 Toul Kork, BR-03 Old Market, BR-04 Battambang Centre, BR-05 Ochheuteal.
@@ -57,6 +76,7 @@ Branches: BR-01 Riverside, BR-02 Toul Kork, BR-03 Old Market, BR-04 Battambang C
 3. **Manager** (`manager.br04@demo.local`): "Today so far" on the branch dashboard includes the sale, and Stock shows the lower count.
 4. **Forecast**: the chart shows 8 weeks of sales, the 14-day forecast with its range, and the WAPE next to the "same day last week" baseline.
 5. **Reorder**: Reorder suggestions → "Why?" explains a suggestion → Approve. Within a few seconds the purchase order appears under Purchase orders. Receive it, and Stock goes up by that amount.
+6. **AI analyst**: ask "Which products were refunded most last month?". Claude calls read-only tools over the reporting tables and answers, with a chart when one helps; every number is checked against the tool results. "Download report" opens the browser's print dialog, where the answer can be saved as a PDF.
 
 The nightly jobs run at 00:30 Phnom Penh time. To refresh them now, log in as HQ → Scheduled jobs → Run now (`nightly` runs all of them in order).
 
@@ -128,8 +148,48 @@ Tests run against each service's database inside a transaction that is rolled ba
 | `postgres` | One server, 5 databases, 5 users; each user can only connect to its own database |
 | `kafka` | Single broker, KRaft mode. Topics are created by `kafka-init` from `libs/retail_common/retail_common/topics.py` |
 | `kafka-ui` | Kafka web UI |
+| `seed` | One-off demo data loader, same image as analytics. Not started by `up`; run it with `docker compose run --rm seed` |
 
-The LLM is **not** in Docker. With `LLM_PROVIDER=claude` (the default), analytics runs the Claude Code binary bundled with `claude-agent-sdk`, with no tools, and asks for JSON matching the prompt's schema. With `LLM_PROVIDER=ollama`, it calls Ollama on the host at `OLLAMA_URL` (model `OLLAMA_MODEL`).
+The LLM is **not** in Docker. With `LLM_PROVIDER=claude` (the default), analytics runs the Claude Code binary bundled with `claude-agent-sdk`. For briefings and explanations it gets no tools and must answer with JSON matching the prompt's schema; the AI analyst gets only the read-only reporting tools defined in `services/analytics/insights/analyst.py`. With `LLM_PROVIDER=ollama`, briefings and explanations call Ollama on the host at `OLLAMA_URL` (model `OLLAMA_MODEL`).
+
+## Deployment
+
+The system is deployed on [Railway](https://railway.com) at **https://gateway-production-bf5350aa.up.railway.app/** (online while the Railway project is running).
+
+![The 17 services of the Railway project, all online](docs/images/railway-services.png)
+
+*The Railway project on 4 December 2026.*
+
+One Railway project holds one Railway service per Compose service, built from this repository with the same Dockerfiles as locally. Only `gateway` has a public domain. Every other service is reachable only on Railway's private network, as `<service>.railway.internal`.
+
+| Service | What it is for |
+|---|---|
+| `gateway` | The only public entry (Nginx). Serves the web app at `/` and sends `/api/<service>/...` to that service. |
+| `web` | The React staff app (HQ, branch manager and cashier screens), built and served by Nginx. |
+| `admin` | Logins and JWTs, branches, users and role grants. |
+| `admin-relay` | Publishes Admin's outbox events to Kafka (`branch.upserted`). |
+| `catalog` | Products, SKUs, prices and suppliers. |
+| `catalog-relay` | Publishes Catalog's outbox events to Kafka (`product.upserted`, `price.changed`, `supplier_terms.changed`). |
+| `inventory` | Stock levels and movements, purchase orders and goods receipts. |
+| `inventory-worker` | Applies sales, refunds and approved reorders to stock from Kafka, and publishes `stock.adjusted`. |
+| `order` | POS sales and whole-order refunds. It looks up prices itself. |
+| `order-worker` | Keeps Order's copies of branches, products and prices up to date from Kafka, and publishes `order.completed` and `order.refunded`. |
+| `analytics` | Reports, forecasts, sales alerts, reorder suggestions, briefings and the AI analyst. |
+| `analytics-worker` | Turns sale, refund and stock events into the reporting tables, and publishes `replenishment.approved`. |
+| `analytics-scheduler` | Runs the nightly jobs (reconcile at 00:15, the pipeline at 00:30) and "Run now" requests. Exactly one instance. |
+| `postgres` | One PostgreSQL server with five databases, one per service, on `postgres-volume`. Each service's user can connect only to its own database. |
+| `kafka` | A single Kafka broker in KRaft mode, on `kafka-volume`. |
+| `kafka-init` | One-off job that creates the topics. "Completed" is its normal state. |
+| `seed` | One-off job that loads the demo data and about 6 months of sales history, then runs the nightly jobs once. |
+
+Differences from the local run:
+
+- **Logins.** The accounts are the ones under [Demo accounts](#demo-accounts), but the passwords are random ones generated for the deployment, not `demo1234`. They are kept out of the repository.
+- **LLM.** Claude runs on an Anthropic API key, not a personal Claude token.
+- **Kafka UI** is left out, because it has no login.
+- **Failure drills** run only locally: they stop containers with `docker compose`.
+
+To deploy it yourself, follow [docs/deploy-railway.md](docs/deploy-railway.md).
 
 ## Repository layout
 
@@ -139,8 +199,9 @@ libs/retail_common/    shared library: auth, outbox, Kafka consumer, topics, err
 services/<name>/       one Django project per service (config/ + apps)
 services/Dockerfile    one image recipe for all services
 web/                   React front end
-scripts/               gen_env.py, makemigrations.sh, smoke tests, demo helpers
-docs/                  design, plan, brief
+seed/                  demo data: reference data, sales history generator and loader (run by the seed container)
+scripts/               gen_env.py, makemigrations.sh, smoke.py and other checks, failure drills (scripts/demo)
+docs/                  design, plan, brief, diagrams (docs/diagrams), slides (docs/presentation)
 ```
 
 ## Developing a service

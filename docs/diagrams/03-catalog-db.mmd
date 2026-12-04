@@ -8,7 +8,7 @@ erDiagram
   CATEGORY {
     uuid category_id PK
     uuid parent_id FK
-    string name
+    string name UK
   }
   PRODUCT {
     uuid product_id PK
@@ -20,7 +20,8 @@ erDiagram
   SKU {
     string sku PK "COKE-330"
     uuid product_id FK
-    string barcode UK
+    string name
+    string barcode UK "may be null"
     string unit "EA, KG"
     int pack_size
   }
@@ -32,7 +33,7 @@ erDiagram
   }
   SUPPLIER {
     uuid supplier_id PK
-    string name
+    string name UK
     string contact_email
     int lead_time_days
   }
@@ -41,5 +42,5 @@ erDiagram
     string sku PK
     decimal unit_cost
     int min_order_qty
-    bool is_preferred "exactly one per sku"
+    bool is_preferred "at most one per sku"
   }

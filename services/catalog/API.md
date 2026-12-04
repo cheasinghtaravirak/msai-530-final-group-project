@@ -55,7 +55,7 @@ A product is sold as one or more SKUs. Each SKU has its own display name, becaus
 }
 ```
 
-`POST /products` takes the same shape without `product_id`, `category` and `price`, with at least one SKU. `PATCH /products/{product_id}` takes any of `name`, `brand`, `category_id`, `status` (`ACTIVE` or `DISCONTINUED`) and `skus`. Each listed SKU needs all five fields (`barcode` may be `null`) and is created or has all its fields replaced; SKUs not listed are left alone. A SKU code owned by another product returns 409 `SKU_TAKEN`, and a barcode used by another SKU returns 409 `BARCODE_TAKEN`.
+`POST /products` takes the same shape without `product_id`, `category` and `price`, with at least one SKU. `PATCH /products/{product_id}` takes any of `name`, `brand`, `category_id`, `status` (`ACTIVE` or `DISCONTINUED`) and `skus`. Each listed SKU needs all five fields (`barcode` may be `null`) and is created or has all its fields replaced; SKUs not listed are left alone. A `sku` code is up to 40 upper-case letters, digits and hyphens, `unit` is `EA` or `KG`, and `pack_size` is at least 1. A SKU code owned by another product returns 409 `SKU_TAKEN`, and a barcode used by another SKU returns 409 `BARCODE_TAKEN`.
 
 Both publish `product.upserted` for every SKU of the product, plus `supplier_terms.changed` for each of its supplier terms, since that payload carries the SKU's `pack_size`.
 
@@ -79,13 +79,13 @@ Both publish `product.upserted` for every SKU of the product, plus `supplier_ter
 {"sku": "COKE-330", "name": "Coca-Cola 330 ml", "barcode": "8840000000011", "amount": "0.70", "valid_from": "2025-01-01"}
 ```
 
-An unknown SKU returns 404 `NOT_FOUND`. A SKU with no price for that branch today returns 404 `PRICE_NOT_FOUND`.
+`branch_id` is required: without it the call returns 400 `BRANCH_REQUIRED`. An unknown SKU returns 404. A SKU with no price for that branch today returns 404 `PRICE_NOT_FOUND`.
 
 ## Suppliers
 
 `POST /suppliers {"name", "contact_email", "lead_time_days"}` returns the supplier with `supplier_id`. `PATCH /suppliers/{id}` changes any of those fields and republishes `supplier_terms.changed` for every SKU the supplier sells, since the payload carries `lead_time_days`.
 
-`PUT /suppliers/{id}/skus/{sku} {"unit_cost": "0.49", "min_order_qty": 24, "is_preferred": true}` creates or replaces the terms and publishes `supplier_terms.changed`. A SKU has at most one preferred supplier: making one preferred demotes the other and publishes that change too.
+`PUT /suppliers/{id}/skus/{sku} {"unit_cost": "0.49", "min_order_qty": 24, "is_preferred": true}` creates or replaces the terms and publishes `supplier_terms.changed`. `min_order_qty` defaults to 1 and `is_preferred` to `false`. Returns those three fields with `supplier_id` and `sku`. A SKU has at most one preferred supplier: making one preferred demotes the other and publishes that change too.
 
 ## Events
 

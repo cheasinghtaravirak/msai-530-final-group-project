@@ -5,7 +5,7 @@
 1. seed_reference.py creates branches, users, products, prices and suppliers through the REST APIs.
 2. It waits until Analytics has received every product and supplier term from Kafka (J5 and J7 need them).
 3. load_history.py bulk-loads the history and runs day_close and month_close.
-4. The nightly job (day_close, forecast, replenishment, briefing) runs once, so every screen has data.
+4. The nightly job (day_close, forecast, anomaly_check, replenishment, briefing) runs once, so every screen has data.
 
 Every step skips what is already there, so a rerun is safe.
 """

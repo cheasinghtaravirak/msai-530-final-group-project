@@ -8,7 +8,7 @@ sequenceDiagram
   participant I as Inventory
   participant A as Analytics
 
-  P->>G: GET /pos/items?barcode=... (S4)
+  P->>G: GET /pos/items?branch_id=...&barcode=... (S4)
   G->>O: lookup in product_cache + price_cache
   O-->>P: sku, name, unit_price
   P->>G: POST /orders {order_id, lines, payments} (S4)

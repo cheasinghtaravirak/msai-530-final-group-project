@@ -1,7 +1,7 @@
 """Background worker: outbox relay + Kafka consumer in one loop.
 
-    python manage.py run_worker              # relay, plus consumer if the service has handlers
-    python manage.py run_worker --no-relay   # consumer only
+python manage.py run_worker              # relay, plus consumer if the service has handlers
+python manage.py run_worker --no-relay   # consumer only
 """
 
 import importlib

@@ -19,7 +19,7 @@ This folder describes two buildable scopes. Both keep the ideas the course is te
 | Reporting + Forecasting + Replenishment | **Analytics** service with 3 internal modules | Same data, same nightly schedule, one owner |
 | Kafka + schema registry | Kafka, single broker in KRaft mode, JSON events with a versioned envelope, no schema registry | Keeps the retained log (replay, late consumers, cache rebuilds); a registry adds little at this size |
 | ClickHouse + S3 + MLflow | PostgreSQL `analytics_db` | Data volume is small; SQL is enough |
-| (not in full design) | Local LLM via Ollama writes manager briefings and recommendation explanations (Option A, section 9.4) | Visible generative AI; it only narrates computed numbers, with a template fallback |
+| (not in full design) | An LLM (Claude, through the Claude Agent SDK; local Ollama remains an option) writes manager briefings and recommendation explanations and answers managers' questions (Option A, sections 9.4 and 9.5) | Visible generative AI; it only narrates computed numbers, with a template fallback |
 | Airflow | APScheduler inside Analytics, plus "Run now" endpoints | A few nightly jobs run in sequence; no separate scheduler needed |
 | ML model with weekly retrain | Statistical forecast (weekday average or Holt-Winters) | Explainable, no training pipeline |
 | Branch-local timezones | Single timezone (`Asia/Phnom_Penh`), column kept for later | Removes a whole class of day-boundary bugs |
@@ -44,7 +44,7 @@ Both options also fix the issues found when reviewing the full design:
 |---|---|---|
 | Front-end areas | 3 role areas (HQ, manager, cashier) | 3 role areas + public storefront + customer account |
 | Order flow | One request: sale is created already completed | Saga: pending → reserved → paid → ready → completed |
-| Inventory | Ledger, receipts, transfers, purchase orders | All of A + reservations with expiry |
+| Inventory | Ledger, receipts, purchase orders (inter-branch transfers designed but deferred) | All of A + reservations with expiry |
 | Events | 8 | 13 |
 | Relative effort | Baseline | About 35–50% more, mostly Order, Inventory and the front end |
 | Demo story | "A day in the life of a branch, then HQ reviews reports and approves reorders" | Same, plus "a customer orders online and collects in store" |
@@ -66,4 +66,4 @@ Both options also fix the issues found when reviewing the full design:
 - Payments at the POS are recorded, not processed. Cash, card and QR are just a `method` value.
 - Tax and discounts are out of scope. `total = sum(line_total)`.
 - Refunds are whole-order only.
-- The stack is Django + DRF services, a React front end, PostgreSQL, Kafka, APScheduler, and Ollama on the host for the LLM.
+- The stack is Django + DRF services, a React front end, PostgreSQL, Kafka, APScheduler, and Claude for the LLM (Ollama on the host as an option).

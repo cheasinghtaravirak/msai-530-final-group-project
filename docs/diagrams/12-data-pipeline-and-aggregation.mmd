@@ -20,10 +20,11 @@ flowchart TB
   J2 --> FSD[(fact_stock_daily)]
   DAILY --> J6[J6 month_close]
   J6 --> MONTH[(agg_sales_monthly)]
-  DAILY --> J3[J3 forecast_nightly]
+  J2 --> MONTH
+  DAILY --> J3[J3 forecast]
   J3 --> FC[(demand_forecast)]
   FC --> J4[J4 anomaly_check] --> AN[(sales_anomaly)]
-  FC --> J5[J5 replenishment_run] --> REC[(recommendation)]
+  FC --> J5[J5 replenishment] --> REC[(recommendation)]
   DAILY & FC & REC --> J7[J7 briefing]
   J7 <-->|S8| LLM[Claude]
   J7 --> BR[(ai_briefing)]

@@ -1,7 +1,7 @@
 erDiagram
-  SKU_REF ||--o{ STOCK_LEVEL : describes
-  BRANCH_REF ||--o{ STOCK_LEVEL : holds
-  STOCK_LEVEL ||--o{ STOCK_MOVEMENT : "changed by"
+  SKU_REF ||..o{ STOCK_LEVEL : describes
+  BRANCH_REF ||..o{ STOCK_LEVEL : holds
+  STOCK_LEVEL ||..o{ STOCK_MOVEMENT : "changed by"
   PURCHASE_ORDER ||--|{ PO_LINE : contains
   PURCHASE_ORDER |o--o{ GOODS_RECEIPT : "received by"
   GOODS_RECEIPT ||--|{ RECEIPT_LINE : contains
@@ -12,27 +12,31 @@ erDiagram
     uuid category_id
     int pack_size
     bool active
+    timestamp updated_at
   }
   BRANCH_REF {
     string branch_id PK "copy of branch.upserted"
+    string name
     string status
+    timestamp updated_at
   }
   STOCK_LEVEL {
     string branch_id PK
     string sku PK
     int on_hand
     int on_order
-    int version "optimistic lock, sent in events"
+    int version "plus 1 on every change, sent in events"
     timestamp updated_at
   }
   STOCK_MOVEMENT {
     uuid movement_id PK
-    string branch_id FK
-    string sku FK
+    string branch_id
+    string sku
     int qty_delta
     string reason "SALE, REFUND, RECEIPT, ADJUST, TRANSFER_OUT, TRANSFER_IN"
-    string source_ref "order_id, receipt_id or transfer_id"
+    string source_ref "order_id, receipt_id, adjustment_id or transfer_id"
     int source_line
+    string note
     uuid created_by "user_id, null for events"
     timestamp occurred_at
   }
