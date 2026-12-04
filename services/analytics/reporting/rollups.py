@@ -211,41 +211,54 @@ def monthly_sales(branch_id: str | None, first: str, last: str, today: date) -> 
     ]
 
 
-def branch_compare(month: str) -> list[dict]:
-    """One row per branch for a YYYY-MM month, biggest revenue first, with growth vs the same month last year."""
-    year, number = map(int, month.split("-"))
-    first, last = month_bounds(month)
-    last_year = dict(
-        AggSalesMonthly.objects.filter(month=f"{year - 1}-{number:02d}").values_list("branch_id", "revenue")
-    )
+def branch_compare(month: str | None) -> list[dict]:
+    """One row per branch for a YYYY-MM month, biggest revenue first, with growth vs the same month last year.
+    month None is every month added up, which has no last year to compare with."""
+    months, stock_days, last_year = AggSalesMonthly.objects.all(), FactStockDaily.objects.all(), {}
+    if month:
+        year, number = map(int, month.split("-"))
+        months = months.filter(month=month)
+        stock_days = stock_days.filter(stock_date__range=month_bounds(month))
+        last_year = dict(
+            AggSalesMonthly.objects.filter(month=f"{year - 1}-{number:02d}").values_list("branch_id", "revenue")
+        )
     names = dict(DimBranch.objects.values_list("branch_id", "name"))
     stockouts = dict(
-        FactStockDaily.objects.filter(stock_date__range=(first, last), stockout_flag=True)
-        .values("branch_id")
-        .annotate(n=Count("sku"))
-        .values_list("branch_id", "n")
+        stock_days.filter(stockout_flag=True).values("branch_id").annotate(n=Count("sku")).values_list("branch_id", "n")
+    )
+    rows = (
+        months.values("branch_id")
+        .annotate(
+            revenue=Sum("revenue"),
+            units=Sum("units"),
+            orders=Sum("orders"),
+            provisional=Count("month", filter=Q(status=Status.PROVISIONAL)),
+        )
+        .order_by("-revenue", "branch_id")
     )
     return [
         {
-            "branch_id": m.branch_id,
-            "name": names.get(m.branch_id, ""),
-            "revenue": f"{m.revenue:.2f}",
-            "units": m.units,
-            "orders": m.orders,
-            "avg_basket": f"{m.avg_basket:.2f}",
+            "branch_id": (branch_id := r["branch_id"]),
+            "name": names.get(branch_id, ""),
+            "revenue": f"{r['revenue']:.2f}",
+            "units": r["units"],
+            "orders": r["orders"],
+            "avg_basket": f"{basket(r['revenue'], r['orders']):.2f}",
             "growth_vs_last_year": (
-                f"{m.revenue / last_year[m.branch_id] - 1:.3f}" if last_year.get(m.branch_id) else None
+                f"{r['revenue'] / last_year[branch_id] - 1:.3f}" if last_year.get(branch_id) else None
             ),
-            "stockout_days": stockouts.get(m.branch_id, 0),
-            "status": m.status,
+            "stockout_days": stockouts.get(branch_id, 0),
+            "status": Status.PROVISIONAL if r["provisional"] else Status.FINAL,
         }
-        for m in AggSalesMonthly.objects.filter(month=month).order_by("-revenue", "branch_id")
+        for r in rows
     ]
 
 
-def top_skus(branch_id: str | None, first: date, last: date, limit: int) -> list[dict]:
-    """Best sellers by revenue over closed days; branch_id None is the company."""
-    sales = AggSalesDaily.objects.filter(sale_date__range=(first, last))
+def top_skus(branch_id: str | None, first: date | None, last: date, limit: int) -> list[dict]:
+    """Best sellers by revenue over closed days; branch_id None is the company, first None is from the start."""
+    sales = AggSalesDaily.objects.filter(sale_date__lte=last)
+    if first:
+        sales = sales.filter(sale_date__gte=first)
     if branch_id:
         sales = sales.filter(branch_id=branch_id)
     top = list(

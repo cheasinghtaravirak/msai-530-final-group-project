@@ -40,8 +40,10 @@ function growth(value: string | null) {
   );
 }
 
+const ALL = "all";
+
 export function HqDashboard() {
-  const months = recentMonths();
+  const months = [...recentMonths(), { value: ALL, label: "All months" }];
   const [month, setMonth] = useState(months[0].value);
   const branches = useBranches();
   const total = branches.data?.length;
@@ -86,7 +88,13 @@ export function HqDashboard() {
         <StatTile
           label="Revenue"
           value={revenue !== undefined ? formatMoney(revenue) : compare.isLoading ? loading : "-"}
-          hint={month === months[0].value ? "This month, up to yesterday" : "Whole month"}
+          hint={
+            month === ALL
+              ? "All months, up to yesterday"
+              : month === months[0].value
+                ? "This month, up to yesterday"
+                : "Whole month"
+          }
         />
         <StatTile label="Orders" value={orders ?? (compare.isLoading ? loading : "-")} hint="All branches" />
       </SimpleGrid>
@@ -95,7 +103,7 @@ export function HqDashboard() {
           <Title order={3}>Branches</Title>
           {compare.error && <ErrorState error={compare.error} onRetry={() => compare.refetch()} />}
           {rows?.length === 0 ? (
-            <EmptyState icon={IconChartBar} title="No sales this month">
+            <EmptyState icon={IconChartBar} title={month === ALL ? "No sales yet" : "No sales this month"}>
               Branch totals appear after the first night's day close.
             </EmptyState>
           ) : (
@@ -205,7 +213,9 @@ function TopProducts({ month }: { month: string }) {
   const top = useQuery({
     queryKey: ["top-skus", month],
     queryFn: () => {
-      const params = new URLSearchParams({ from: `${month}-01`, to: lastDay(month), limit: "10" });
+      const range: Record<string, string> =
+        month === ALL ? { all: "true" } : { from: `${month}-01`, to: lastDay(month) };
+      const params = new URLSearchParams({ ...range, limit: "10" });
       return api<Page<TopSku>>(`/analytics/reports/top-skus?${params}`);
     },
     placeholderData: keepPreviousData,
@@ -219,7 +229,7 @@ function TopProducts({ month }: { month: string }) {
           <ErrorState error={top.error} onRetry={() => top.refetch()} />
         ) : top.data?.count === 0 ? (
           <Text c="dimmed" size="sm">
-            No sales recorded for this month yet.
+            {month === ALL ? "No sales recorded yet." : "No sales recorded for this month yet."}
           </Text>
         ) : (
           <Table>

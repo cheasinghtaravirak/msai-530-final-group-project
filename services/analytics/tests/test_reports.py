@@ -55,6 +55,16 @@ def test_compare_adds_growth_vs_last_year_and_stockout_days():
         2,
     )
     assert hq.get("/reports/branches/compare", {"month": "2023-03"}).json()["results"][0]["growth_vs_last_year"] is None
+    every_month = hq.get("/reports/branches/compare", {"month": "all"}).json()
+    row = next(r for r in every_month["results"] if r["branch_id"] == BRANCH)
+    assert every_month["month"] == "all"
+    assert (row["revenue"], row["orders"], row["avg_basket"], row["growth_vs_last_year"], row["stockout_days"]) == (
+        "2080.00",
+        190,
+        "10.95",
+        None,
+        2,
+    )
     assert hq.get("/reports/branches/compare", {"month": "2024-13"}).status_code == 400
     assert client_for(BRANCH_MANAGER, BRANCH).get("/reports/branches/compare").status_code == 403
 
