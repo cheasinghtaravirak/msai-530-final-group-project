@@ -158,7 +158,7 @@ export interface Briefing {
   status: LlmStatus;
   model: string;
   prompt_version: string;
-  output: { headline: string; highlights: string[]; risks: string[]; actions: string[] };
+  output: { headline: string; highlights: string[]; risks: string[]; actions: string[] } | null;
   created_at: string;
 }
 
