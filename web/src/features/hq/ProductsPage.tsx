@@ -325,7 +325,7 @@ function PriceEditor({ sku }: { sku: Sku }) {
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!Number.isNaN(value)) save.mutate(value);
+    if (value > 0) save.mutate(value);
   }
 
   const rows = [...(detail.data?.prices ?? [])].sort(
@@ -386,7 +386,7 @@ function PriceEditor({ sku }: { sku: Sku }) {
             <NumberInput
               label="Amount"
               required
-              min={0}
+              min={0.01}
               decimalScale={2}
               fixedDecimalScale
               leftSection="$"
@@ -401,7 +401,7 @@ function PriceEditor({ sku }: { sku: Sku }) {
               onChange={(e) => setValidFrom(e.currentTarget.value)}
             />
           </Group>
-          <Button type="submit" loading={save.isPending} disabled={Number.isNaN(value)}>
+          <Button type="submit" loading={save.isPending} disabled={!(value > 0)}>
             Save price
           </Button>
         </Stack>

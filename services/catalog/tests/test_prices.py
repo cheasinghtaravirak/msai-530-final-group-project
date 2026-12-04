@@ -82,3 +82,18 @@ def test_price_edit_publishes_price_changed_and_s6_serves_it(sku):
         "amount": "1.50",
         "valid_from": today,
     }
+
+
+def test_a_selling_price_must_be_above_zero(sku):
+    hq = APIClient()
+    hq.force_authenticate(TokenUser(id="hq", roles=[{"role": HQ_ADMIN, "branch_id": None}]))
+    today = timezone.localdate().isoformat()
+
+    def put(amount):
+        body = {"branch_scope": "ALL", "amount": amount, "valid_from": today}
+        return hq.put("/prices/TEST-COLA", body, format="json")
+
+    assert put("0.00").status_code == 400
+    assert "amount" in put("0.00").json()["error"]["details"]
+    assert put("0.01").status_code == 200
+    assert not Price.objects.filter(sku=sku, amount=0).exists()
