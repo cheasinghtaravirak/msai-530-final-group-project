@@ -7,10 +7,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from retail_common.api import ApiError, Pagination
-from retail_common.auth import BRANCH_MANAGER, HasRole
+from retail_common.auth import BRANCH_MANAGER, HasRole, IsInternalService
 from retail_common.models import SKU_MAX_LENGTH
 
-from .ledger import Cause, move_stock
+from .ledger import Cause, InsufficientStock, deduct_sale, move_stock
 from .models import MovementReason, StockLevel, StockMovement
 
 
@@ -149,3 +149,38 @@ class AdjustmentsView(APIView):
         if level is None:
             return replayed_adjustment(adjustment_id, data["branch_id"])
         return Response(stock_rows([level])[0], status=status.HTTP_201_CREATED)
+
+
+class SaleLineInput(serializers.Serializer):
+    line_no = serializers.IntegerField(min_value=1)
+    sku = serializers.CharField(max_length=SKU_MAX_LENGTH)
+    qty = serializers.IntegerField(min_value=1)
+
+
+class SaleInput(serializers.Serializer):
+    order_id = serializers.UUIDField()
+    branch_id = serializers.CharField(max_length=10)
+    occurred_at = serializers.DateTimeField()
+    lines = SaleLineInput(many=True, allow_empty=False)
+
+
+class SalesView(APIView):
+    """S9: Order asks before it commits a sale. Deducts every line or refuses the whole sale."""
+
+    authentication_classes = []
+    permission_classes = [IsInternalService]
+
+    def post(self, request):
+        body = SaleInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        try:
+            deducted = deduct_sale(data["order_id"], data["branch_id"], data["lines"], data["occurred_at"])
+        except InsufficientStock as refused:
+            raise ApiError(
+                "INSUFFICIENT_STOCK",
+                "Not enough stock for this sale",
+                status=status.HTTP_409_CONFLICT,
+                details={"shortages": [vars(s) for s in refused.shortages]},
+            ) from refused
+        return Response({"deducted": deducted})

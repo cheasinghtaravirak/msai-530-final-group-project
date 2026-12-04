@@ -257,3 +257,56 @@ def test_a_receipt_sent_twice_receives_once(manager):
     assert again.json() == first.json()
     assert StockMovement.objects.filter(source_ref=body["receipt_id"]).count() == 1
     assert on_hand(COLA) == 48
+
+
+def stock(sku, qty):
+    move_stock(BRANCH, sku, qty, Cause("ADJUST", str(uuid.uuid4()), 1), "2026-11-26T09:00:00+07:00")
+
+
+def sell(order_id, lines, token=settings.SERVICE_TOKEN):
+    body = {
+        "order_id": order_id,
+        "branch_id": BRANCH,
+        "occurred_at": "2026-11-26T14:03:22+07:00",
+        "lines": [{"line_no": n, "sku": sku, "qty": qty} for n, (sku, qty) in enumerate(lines, start=1)],
+    }
+    return APIClient().post("/internal/sales", body, format="json", headers={"X-Service-Token": token})
+
+
+def test_a_sale_asking_for_more_than_is_on_hand_is_refused_and_writes_nothing():
+    stock(COLA, 5)
+    order_id = str(uuid.uuid4())
+
+    response = sell(order_id, [(COLA, 4), (BREAD, 1), (COLA, 2)])
+
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "INSUFFICIENT_STOCK"
+    assert error["details"]["shortages"] == [
+        {"sku": BREAD, "requested": 1, "on_hand": 0},
+        {"sku": COLA, "requested": 6, "on_hand": 5},
+    ]
+    assert on_hand(COLA) == 5
+    assert not StockMovement.objects.filter(source_ref=order_id).exists()
+
+
+def test_a_sale_within_stock_is_deducted_once_whatever_repeats_it():
+    stock(COLA, 5)
+    stock(BREAD, 1)
+    order_id = str(uuid.uuid4())
+
+    first = sell(order_id, [(COLA, 2), (BREAD, 1), (COLA, 3)])
+    again = sell(order_id, [(COLA, 2), (BREAD, 1), (COLA, 3)])
+    apply_event(completed(order_id, lines=((COLA, 2), (BREAD, 1), (COLA, 3))))
+
+    assert (first.status_code, first.json(), again.json()) == (200, {"deducted": True}, {"deducted": False})
+    assert (on_hand(COLA), on_hand(BREAD)) == (0, 0)
+    assert StockMovement.objects.filter(source_ref=order_id).count() == 3
+
+
+def test_selling_needs_the_service_token():
+    stock(COLA, 5)
+
+    assert sell(str(uuid.uuid4()), [(COLA, 1)], token="wrong").status_code == 403
+    assert client_for(BRANCH_MANAGER).post("/internal/sales", {}, format="json").status_code == 403
+    assert on_hand(COLA) == 5
