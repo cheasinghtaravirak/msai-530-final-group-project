@@ -28,13 +28,13 @@ The design doc says *what* to build. This plan says *who builds what, in which o
 On a clean laptop, `docker compose up` followed by `docker compose run --rm seed` brings up the whole system. In it, the team can show the following live:
 
 1. Log in as HQ admin, branch manager and cashier. Each sees only their own menus and branches.
-2. Make a POS sale. Within seconds, stock goes down and "today so far" goes up. Retrying the same sale creates no duplicate.
+2. Make a POS sale. Stock goes down at once and "today so far" goes up within seconds. Retrying the same sale creates no duplicate. A sale for more than the stock on hand is refused.
 3. Refund a sale. Stock goes back up and the revenue figure drops.
 4. Daily, monthly, cross-branch and company reports, based on 6 months of seeded history.
 5. A forecast vs actual chart, with the forecast's WAPE next to a naive baseline.
 6. A reorder suggestion with an LLM "Why?" explanation, approved, then turned into a purchase order, then received, after which stock goes up.
 7. The LLM morning briefing on the branch and HQ dashboards.
-8. Failure demos: stop Inventory's consumer (`inventory-worker`), sell, restart it, and stock catches up (lag visible in `kafka-ui`). Without the LLM (no Claude token) the briefing falls back to a template.
+8. Failure demos: stop Inventory (`inventory` and `inventory-worker`), sell, restart it, and stock catches up (lag visible in `kafka-ui`). Without the LLM (no Claude token) the briefing falls back to a template.
 9. The Order service's DB user is refused access to `inventory_db`.
 
 Anything not on this list is a bonus. Two bonuses were built after this plan was written: the AI analyst (design doc §9.5) and the sales alerts job J4 (`anomaly_check`).
@@ -360,7 +360,7 @@ The weekend of Nov 28–29 is scheduled work. If anyone can't work then, move th
 **No new features.** Fix bugs and rehearse the failure scenarios.
 
 - [x] **Failure drills.** Script each one in `scripts/demo/` and time it (`python3 scripts/demo/drill.py <drill>`; times from Nov 29 on the dev laptop):
-  - [x] Stop `inventory` + `inventory-worker` → sell 2 orders → start them → stock catches up; consumer lag in `kafka-ui` goes back to 0 (`inventory`, 9 s; stops only the worker, so the Stock page keeps answering)
+  - [x] Stop `inventory` + `inventory-worker` → sell 2 orders → start them → stock catches up; consumer lag in `kafka-ui` goes back to 0 (`inventory`, 9 s on Nov 29, when it stopped only the worker; it now stops both, because a sale takes its stock from the Inventory API)
   - [x] Blank `CLAUDE_CODE_OAUTH_TOKEN` → run `briefing` → the card shows "Automatic summary" (`llm`, 44 s)
   - [x] Stop `analytics-worker` → sell → start it → "today so far" catches up (`analytics`, 10 s)
   - [x] Publish a malformed event → it lands in `<topic>.dlq`, and the consumer keeps going (`dlq`, 6 s)
@@ -404,7 +404,7 @@ Keep it small and focused on logic the demo depends on. `pytest-django`, run in 
 | retail_common | Outbox row written in the same transaction; consumer skips a duplicate `event_id`; failing handler → DLQ after 3 attempts |
 | Catalog | Price rule: a branch price beats `ALL`; latest `valid_from <= date` wins |
 | Order | Same `order_id` twice → one order; server ignores client prices; payment ≠ total → 400; missing price → S6 → `PRICE_UNAVAILABLE` on timeout |
-| Inventory | SALE movement per line; UNIQUE blocks a double deduction; stock can go negative; E8 twice → one PO |
+| Inventory | SALE movement per line; UNIQUE blocks a double deduction; a sale or adjustment above `on_hand` is refused; the event path never refuses a sale; E8 twice → one PO |
 | Analytics | Fact insert is idempotent; a late event marks its day dirty and J2 recomputes it; reorder formula on a hand-worked example; forecast method chosen by history length; LLM output with an invented number → fallback |
 
 `scripts/required_tests.py` lists the test that covers each line of this table (18 requirements) and checks that it exists; `--run` runs them in the service containers. The `retail_common` tests live in `services/admin/tests/test_messaging.py` and run in the admin container.
@@ -423,7 +423,7 @@ About 15 minutes in total. Practise with a timer.
 | 4:00–5:30 | M1 | **HQ:** log in, company dashboard with the AI briefing, branch comparison |
 | 5:30–7:30 | M1 | **Cashier:** sell at the POS. Switch to `kafka-ui` to show `order.completed` and `stock.adjusted`. **Manager:** stock dropped, "today so far" updated |
 | 7:30–10:00 | M4 | **Manager:** forecast vs actual + WAPE, reorder suggestions, click "Why?", approve. **Inventory:** the PO appears; receive goods; stock rises |
-| 10:00–12:30 | M3 | **Failure:** stop `inventory-worker`, sell, show the lag in `kafka-ui`, restart, stock catches up. Blank the Claude token, re-run the briefing, show the fallback. Show `order_svc` refused on `inventory_db` |
+| 10:00–12:30 | M3 | **Failure:** stop `inventory` and `inventory-worker`, sell, show the lag in `kafka-ui`, restart, stock catches up. Blank the Claude token, re-run the briefing, show the fallback. Show `order_svc` refused on `inventory_db` |
 | 12:30–15:00 | All | Trade-offs, what's next, questions |
 
 ---

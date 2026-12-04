@@ -81,6 +81,7 @@ flowchart LR
   ANA -->|"S8 generate briefing / explanation"| LLM
 
   ORD -->|"S6 price lookup on cache miss"| CAT
+  ORD -->|"S9 check and take stock for a sale"| INV
   ANA -->|"S7 sales summary for J1"| ORD
 
   ADM -.->|events| MQ
@@ -161,11 +162,11 @@ JWT claims: `sub` (user_id), `name`, `email`, `roles: [{"role": "BRANCH_MANAGER"
 | **Purpose** | How many units of each SKU are in each branch, and why that number changed. |
 | **Owns** | stock level, movement ledger, goods receipt, inter-branch transfer, purchase order |
 | **Not its job** | deciding what to reorder (Analytics) or prices (Catalog) |
-| **Key API** | `GET /stock?branch_id=&sku=&low_only=`, `GET /stock/{branch_id}/{sku}/movements`, `POST /adjustments`, `GET /purchase-orders?branch_id=&status=`, `POST /receipts` (against a PO or ad hoc), `GET/POST /transfers`, `POST /transfers/{id}/ship`, `POST /transfers/{id}/receive` (transfers are design only, see [13.2](#132-demo-priority)) |
+| **Key API** | `GET /stock?branch_id=&sku=&low_only=`, `GET /stock/{branch_id}/{sku}/movements`, `POST /adjustments`, `GET /purchase-orders?branch_id=&status=`, `POST /receipts` (against a PO or ad hoc), `GET/POST /transfers`, `POST /transfers/{id}/ship`, `POST /transfers/{id}/receive` (transfers are design only, see [13.2](#132-demo-priority)), internal: `POST /internal/sales` (S9) |
 | **Publishes** | `stock.adjusted` |
 | **Consumes** | `branch.upserted`, `product.upserted`, `order.completed`, `order.refunded`, `replenishment.approved` |
 
-Every change to `stock_level` writes one `stock_movement` row in the same transaction, so stock can always be recomputed from the ledger.
+Every change to `stock_level` writes one `stock_movement` row in the same transaction, so stock can always be recomputed from the ledger. Inventory is the only service that can say whether a branch has enough of a SKU, so it owns that rule: a sale (S9) or an adjustment that asks for more than `on_hand` is refused.
 
 ### 4.4 Order
 
@@ -191,6 +192,8 @@ Every change to `stock_level` writes one `stock_movement` row in the same transa
 
 Order looks up each SKU's price itself. It never trusts a price sent by the browser. If a price is missing from `price_cache`, it calls Catalog (S6).
 
+Order holds no stock data. As the last step before it commits a sale, it asks Inventory to check and take the stock (S9). A 409 `INSUFFICIENT_STOCK` from Inventory rolls the order back, and the cashier sees, for example, "Only 5 of Coca-Cola 330 ml in stock, 6 asked for". Any other outcome of that call, including no answer within 500 ms, lets the sale through.
+
 ### 4.5 Analytics
 
 | | |
@@ -211,7 +214,7 @@ Order looks up each SKU's price itself. It never trusts a price sent by the brow
 | Payments inside **Order** | Payment is only a recorded method and amount; it changes with the order. |
 | Reporting + Forecasting + Replenishment → **Analytics** | All three read the same sales facts on the same nightly schedule. Split later if separate teams form. |
 | Catalog vs Inventory **split** | Catalog is read-mostly and edited by HQ. Inventory is written on every sale line and needs row locking. |
-| Order vs Inventory **split** | A sale must succeed even when stock data is wrong or Inventory is down. Stock is corrected by events afterwards. |
+| Order vs Inventory **split** | Order owns the sale and Inventory owns the count. Order asks Inventory to check and take the stock before it completes a sale (S9). If Inventory does not answer, the sale still succeeds and events correct the stock afterwards. |
 
 ---
 
@@ -411,7 +414,7 @@ erDiagram
 ```
 
 - `stock_movement` has `UNIQUE (source_ref, source_line, branch_id, reason)`. Even if idempotency failed, the same sale line could not be deducted twice.
-- `on_hand` may go negative. The goods were physically sold, so the system must accept the sale and show the discrepancy. Negative stock is listed on the manager's stock screen for a count adjustment.
+- `on_hand` does not go below zero in normal work. A sale (S9) or a stock adjustment that asks for more than `on_hand` is refused with `INSUFFICIENT_STOCK`. The one exception is a sale made while Inventory could not be reached: the goods were physically sold, so the `order.completed` event deducts them without a check and the count can go negative. Negative stock is listed on the manager's stock screen for a count adjustment.
 - `on_order` rises when a PO is created and falls when it is received. It never goes below zero.
 - `stock_level` and `stock_movement` hold `branch_id` and `sku` as plain values. There is no foreign key to `branch_ref` or `sku_ref`, or from a movement to its stock level.
 - `transfer` and `transfer_line` exist in the database, but inter-branch transfers are deferred ([13.2](#132-demo-priority)), so they stay empty. The same goes for the two `TRANSFER_*` reasons.
@@ -742,7 +745,7 @@ Read a row as "this service sends to that column".
 | **Admin** | | | E1 | E1 | E1 |
 | **Catalog** | | | E2 | E2, E3 | E2, E4 |
 | **Inventory** | | | | | E7 |
-| **Order** | | S6 | E5, E6 | | E5, E6 |
+| **Order** | | S6 | S9, E5, E6 | | E5, E6 |
 | **Analytics** | | | E8 | S7 | |
 
 S = synchronous REST, E = asynchronous event via Kafka. Scheduled jobs (J) run inside Analytics and are listed in [section 8](#8-data-pipeline-and-aggregation). Outside the five services, Analytics also calls the LLM (Claude) with **S8**.
@@ -759,8 +762,9 @@ S = synchronous REST, E = asynchronous event via Kafka. Scheduled jobs (J) run i
 | S6 | Order → Catalog | `GET /prices/{sku}?branch_id=` → `{sku, name, barcode, amount, valid_from}`. Timeout 300 ms. On a timeout or error the whole sale is rejected with `PRICE_UNAVAILABLE` ("price unavailable"). | Sale contains a SKU missing from `product_cache` or `price_cache` |
 | S7 | Analytics → Order | `GET /internal/sales-summary?date=` → `[{branch_id, order_count, total_amount}]`. Detection only: on a mismatch, Analytics re-reads that day's events from Kafka itself (see J1). | Nightly reconciliation job J1, 00:15 |
 | S8 | Analytics → Claude | Claude Agent SDK `query(prompt, ClaudeAgentOptions(model, system_prompt, tools=[], setting_sources=[], output_format={type: json_schema, schema}))` → the result's `structured_output`, JSON matching the schema. With `LLM_PROVIDER=ollama`: `POST {OLLAMA_URL}/api/chat {model, messages, format:<JSON schema>, stream:false, options:{temperature:0.2}}`. Briefing schema: `{headline, highlights:[], risks:[], actions:[]}`. Explanation: `{text}`. Timeout 60 s. | J7 `briefing` at the end of the nightly pipeline, or a manager clicks "Why?" on a recommendation. The AI analyst ([9.5](#95-ai-analyst)) also calls `query` when a manager asks a question, with read-only tools, a plain-text answer and 55 s per attempt |
+| S9 | Order → Inventory | `POST /internal/sales {order_id, branch_id, occurred_at, lines:[{line_no, sku, qty}]}` → `{deducted}`. Inventory locks the stock rows, adds up the quantity per SKU, and either deducts every line or answers 409 `INSUFFICIENT_STOCK` with `shortages:[{sku, requested, on_hand}]` and deducts nothing. Timeout 500 ms. Only that 409 refuses the sale: on a timeout or any other error the sale goes through unchecked and E5 deducts the stock later. | Every sale, inside the order transaction, before it commits |
 
-The list responses in S2, S3 and S5 arrive as `{results: [...], count}`; the table shows the items. All external requests carry `Authorization: Bearer <JWT>`. S6 and S7 are internal: they use a service token and are not routed by the gateway. S8 leaves the machine: the SDK's binary calls Anthropic's API over the internet (with `LLM_PROVIDER=ollama`, only the host machine, at `http://host.docker.internal:11434`). Only aggregated numbers are sent, never customer or staff personal data.
+The list responses in S2, S3 and S5 arrive as `{results: [...], count}`; the table shows the items. All external requests carry `Authorization: Bearer <JWT>`. S6, S7 and S9 are internal: they use a service token and are not routed by the gateway. S8 leaves the machine: the SDK's binary calls Anthropic's API over the internet (with `LLM_PROVIDER=ollama`, only the host machine, at `http://host.docker.internal:11434`). Only aggregated numbers are sent, never customer or staff personal data.
 
 ### 6.3 Events
 
@@ -836,16 +840,21 @@ sequenceDiagram
   opt price missing from price_cache
     O->>C: GET /prices/{sku}?branch_id= (S6, 300 ms)
   end
+  O->>I: POST /internal/sales (S9, 500 ms)
+  I->>I: enough on hand? deduct each line, write movement
+  I-->>O: taken, or 409 INSUFFICIENT_STOCK (sale refused)
   O->>O: save order COMPLETED + outbox row (one transaction)
   O-->>P: 201 receipt
-  O-)Q: order.completed (E5)
-  Q-)I: deduct each line, write movement
   I-)Q: stock.adjusted (E7)
+  O-)Q: order.completed (E5)
+  Q-)I: already deducted by S9, nothing to do
   Q-)A: fact_sales_line SALE rows, mark day dirty
   Q-)A: update stock_current
 ```
 
 If the browser retries `POST /orders` with the same `order_id`, Order returns the stored order instead of creating a second one.
+
+S9 and E5 write the same stock movements, keyed by `(order_id, line_no)`, so a sale is deducted once whichever arrives. When S9 gets no answer (Inventory is down or slow), Order completes the sale anyway and E5 is what deducts the stock.
 
 ### 7.2 Nightly reorder and approval
 
@@ -1046,7 +1055,7 @@ One React app. After login, the app reads `roles` from the login response (the s
 | **Branch** | `BRANCH_MANAGER` | Branch dashboard (AI morning briefing card, today so far, daily and monthly) · AI analyst (chat, charts, report) · Stock (search, low stock, negative stock, movement history) · Purchase orders & goods receipt · Transfers · Forecast vs actual chart · Sales alerts · Reorder suggestions (approve, edit, reject, "Why?" explanation) · Sales history & refunds | Inventory, Analytics, Order |
 | **POS** | `CASHIER`, `BRANCH_MANAGER` | Sell screen (scan or search → cart → payment → receipt) · Today's sales for this branch | Order only |
 
-The POS screen calls only Order, so a cashier can keep selling if Catalog, Inventory or Analytics is down.
+The POS screen calls only Order, so a cashier can keep selling if Catalog, Inventory or Analytics is down. With Inventory down the sale is not stock-checked ([11.2](#112-when-a-component-is-down)).
 
 Suppliers, stock policies and transfers are in the design but have no screen yet, and role switching is not built: a user with several roles sees the menus of all of them at once. [13.2](#132-demo-priority) lists what is built.
 
@@ -1058,15 +1067,15 @@ Suppliers, stock policies and transfers are in the design but have no screen yet
 
 | Immediate (REST) | Asynchronous (events) | Scheduled |
 |---|---|---|
-| Login, POS item lookup, completing a sale, refunds, stock lookups, receipts, approving a reorder, reading reports | Stock deduction after a sale, reference-data copies, facts into Analytics, approved reorder into Inventory | Daily and monthly rollups, forecasts, anomalies, reorder suggestions, reconciliation |
+| Login, POS item lookup, completing a sale and taking its stock, refunds, stock lookups, receipts, approving a reorder, reading reports | Stock put back after a refund, stock deduction for a sale made while Inventory was unreachable, reference-data copies, facts into Analytics, approved reorder into Inventory | Daily and monthly rollups, forecasts, anomalies, reorder suggestions, reconciliation |
 
-A sale must answer the cashier immediately. Updating stock and reports a few seconds later has no business cost.
+A sale must answer the cashier immediately, and it must not sell stock the branch does not have, so Order takes the stock from Inventory in the same request (S9). Updating reports a few seconds later has no business cost.
 
 ### 11.2 When a component is down
 
 | Down | Effect | Recovery |
 |---|---|---|
-| **Inventory** | POS sales continue. Stock and receipt screens show an error (transfer screens are deferred). | `order.completed` events stay in Kafka. On restart the `inventory` consumer group resumes from its last committed offset and applies them. |
+| **Inventory** | POS sales continue without a stock check: S9 gets no answer, and Order completes the sale anyway. Stock and receipt screens show an error (transfer screens are deferred). | `order.completed` events stay in Kafka. On restart the `inventory` consumer group resumes from its last committed offset and deducts them. A count that went below zero shows as "Negative" on the stock screen. |
 | **Catalog** | POS sales continue from `product_cache` and `price_cache`. Only a SKU never seen before fails ("price unavailable"). HQ cannot edit products. | Nothing to replay; Catalog publishes from its outbox when back. |
 | **Analytics** | Tills and stock unaffected. Dashboards, forecasts and suggestions unavailable. | Events stay in Kafka. On restart the `analytics` consumer group catches up from its committed offset, marks days dirty, and the next J2 fixes the rollups. |
 | **Forecast job fails** | J3 is not retried (automatic retries are not built), and the nightly pipeline stops there, so J4, J5 and J7 do not run that night. When J5 next runs, for example from "Run now", it uses the previous run if it is at most 2 days old. Otherwise it uses a fallback rule (28-day average demand) and labels suggestions "28-day average" (`fallback` in the API). | The failed run is marked `FAILED` in `forecast_run` and `job_run`, visible on the HQ "Scheduled jobs" screen. Run `forecast` or `nightly` again from there. |
@@ -1099,7 +1108,7 @@ A sale must answer the cashier immediately. Updating stock and reports a few sec
 
 ### 11.5 Consistency, scalability and trade-offs
 
-- **Consistency.** Strong inside each service (one PostgreSQL transaction per change, including its outbox row). Eventual between services, usually within seconds. Accepted trade-off: stock can briefly lag sales, and can go negative when the physical count is wrong.
+- **Consistency.** Strong inside each service (one PostgreSQL transaction per change, including its outbox row). Eventual between services, usually within seconds. A sale is the exception: Order takes the stock from Inventory synchronously (S9) under a row lock, so two tills cannot both sell the last unit. Accepted trade-off: when Inventory cannot be reached the sale still goes through, and stock can then go negative until a manager corrects the count.
 - **Scalability.** Order and Inventory are stateless behind the gateway and can run several replicas. Analytics jobs run off-hours and never touch operational databases, so month-end reports cannot slow the tills.
 - **Trade-offs.**
   - Kafka instead of RabbitMQ: a heavier container (about 1 GB RAM), no built-in dead-letter queue (we write `.dlq` topics ourselves), and offset handling needs care. In return, the retained log gives replay, catch-up for late consumers and cache rebuilds with no extra endpoints. A single broker with replication factor 1 is not fault tolerant; production would run 3 brokers.
@@ -1109,6 +1118,27 @@ A sale must answer the cashier immediately. Updating stock and reports a few sec
   - Merged Admin and Analytics services: fewer moving parts, at the cost of coarser deployment. The internal module boundaries match the full design, so splitting later is mechanical.
   - Statistical forecast instead of ML: less accurate on complex patterns, but explainable and needs no training pipeline.
   - A hosted LLM (Claude through the Agent SDK) instead of a local one: better text, about 7 s per answer on any laptop, and no GPU or model download. In return, aggregated business numbers leave the machine (no personal data), it needs internet and a Claude plan, and the token is personal: Anthropic does not allow a product others use to run on claude.ai logins, so a shared deployment would use an API key. Ollama stays as `LLM_PROVIDER=ollama` for an offline run where no data leaves the machine. Either is acceptable because the LLM only writes short summaries, ahead of time, from numbers we already computed. Keeping the LLM out of every decision path means a wrong or missing answer can't corrupt data.
+
+### 11.6 Business rules the services enforce
+
+Each rule is enforced on the server, by the service that owns the data. The screens repeat some of them so the user sees the problem earlier, but a direct API call gets the same answer.
+
+| Rule | Enforced by | Refusal |
+|---|---|---|
+| A sale cannot take more of a SKU than the branch has on hand. Quantities are added up across the lines of the order, and a SKU with no stock row counts as 0. | Inventory, asked by Order (S9) | 409 `INSUFFICIENT_STOCK` |
+| A stock adjustment cannot take `on_hand` below zero. An adjustment upward is always allowed, so a wrong count can be corrected. | Inventory | 409 `INSUFFICIENT_STOCK` |
+| A receipt against a purchase order cannot exceed what is left to receive, name a SKU that is not on the order, or use a closed order or another branch's order. | Inventory | 400 `VALIDATION_ERROR`, 409 `PO_CLOSED`, 404 `NOT_FOUND` |
+| No sale at a closed branch, and no sale of a discontinued product. | Order | 409 `BRANCH_CLOSED`, 422 `ITEM_NOT_FOUND` |
+| The payments of a sale must add up to the total Order computed from its own prices. | Order | 400 `PAYMENT_MISMATCH` |
+| The same `order_id`, `adjustment_id`, `receipt_id` or approved recommendation is applied once. | Order, Inventory | 200 with the first result |
+| A reorder suggestion is decided once. An edited quantity must be a whole number of supplier packs and at least the supplier's minimum order. No reorder is approved for a closed branch, and J5 suggests none. | Analytics | 409 `ALREADY_DECIDED`, 400 `VALIDATION_ERROR`, 409 `BRANCH_CLOSED` |
+| A selling price must be above 0.00. | Catalog | 400 `VALIDATION_ERROR` |
+| A barcode or SKU code belongs to one product. | Catalog | 409 `BARCODE_TAKEN`, `SKU_TAKEN` |
+| An HQ admin cannot disable their own account or revoke their own HQ role, so the company always keeps one working admin. | Admin | 409 `CANNOT_DISABLE_SELF`, `CANNOT_REVOKE_OWN_ADMIN` |
+| A role at a branch needs an open branch. Closing a branch revokes its role grants. | Admin | 400 `VALIDATION_ERROR` |
+| Staff act only on branches their token grants: a cashier sells, a manager refunds, adjusts, receives and decides reorders, HQ edits reference data. | Every service (`HasRole`) | 403 `PERMISSION_DENIED` |
+
+Not enforced, by decision: a refund has no time limit and is always for the whole order; a disabled user's token stays valid until it expires (at most 8 hours); a branch can be closed while it still holds stock or open purchase orders.
 
 ---
 
@@ -1170,7 +1200,7 @@ Everything in this document stays as the design. This is what is built, as of th
 
 | Status | Items |
 |---|---|
-| **Built and shown live** | Login with role-based menus · POS sale and whole-order refund · stock deducted through `order.completed` · stock screen with movement history · daily, monthly, cross-branch and company reports · forecast vs actual chart · reorder suggestion → approve → purchase order → goods receipt · J1 reconciliation · "Run now" job buttons · J7 LLM morning briefing card (branch and company) · "Why?" explanation on recommendations · template fallback when the LLM is unavailable · J4 sales alerts on the branch dashboard · AI analyst chat with charts and a downloadable report ([9.5](#95-ai-analyst)) · HQ screens for branches, users and role grants, products and prices · scripted failure drills (`scripts/demo/drill.py`): Inventory down, Analytics down, LLM down, malformed event to the DLQ, cross-database access refused by Postgres · deployment on Railway ([deploy-railway.md](../deploy-railway.md)) |
+| **Built and shown live** | Login with role-based menus · POS sale and whole-order refund · stock checked and taken at the sale (S9), with `order.completed` as the fallback · stock screen with movement history · daily, monthly, cross-branch and company reports · forecast vs actual chart · reorder suggestion → approve → purchase order → goods receipt · J1 reconciliation · "Run now" job buttons · J7 LLM morning briefing card (branch and company) · "Why?" explanation on recommendations · template fallback when the LLM is unavailable · J4 sales alerts on the branch dashboard · AI analyst chat with charts and a downloadable report ([9.5](#95-ai-analyst)) · HQ screens for branches, users and role grants, products and prices · scripted failure drills (`scripts/demo/drill.py`): Inventory down, Analytics down, LLM down, malformed event to the DLQ, cross-database access refused by Postgres · deployment on Railway ([deploy-railway.md](../deploy-railway.md)) |
 | **Seeded or defaulted, no screen** | Suppliers and supplier terms (seeded through Catalog's API) · stock policies (J5 uses a 95% service level and a 1-day review period unless a `stock_policy` row says otherwise; the `/stock-policies` endpoints are not built) |
 | **Deferred: in the design, not built** | Inter-branch transfers and TRANSFER recommendations (every suggestion is a REORDER) · CSV export of reports (analyst charts do download as CSV) · switching between several roles · the holiday multiplier in the forecast |
 
