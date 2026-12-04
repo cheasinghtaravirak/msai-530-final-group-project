@@ -72,7 +72,7 @@ Branches: BR-01 Riverside, BR-02 Toul Kork, BR-03 Old Market, BR-04 Battambang C
 ## Demo walkthrough
 
 1. **HQ** (`hq@demo.local`): the company dashboard shows the morning briefing, revenue by branch and best sellers. Pick another month at the top right.
-2. **Sell** (`cashier.br04@demo.local`): POS → search an item → pay. In Kafka UI, `order.completed` and then `stock.adjusted` appear.
+2. **Sell** (`cashier.br04@demo.local`): POS → search an item → pay. In Kafka UI, `order.completed` and `stock.adjusted` appear. Raise the quantity above what the branch has in stock and the sale is refused: "Only 5 of … in stock, 6 asked for".
 3. **Manager** (`manager.br04@demo.local`): "Today so far" on the branch dashboard includes the sale, and Stock shows the lower count.
 4. **Forecast**: the chart shows 8 weeks of sales, the 14-day forecast with its range, and the WAPE next to the "same day last week" baseline.
 5. **Reorder**: Reorder suggestions → "Why?" explains a suggestion → Approve. Within a few seconds the purchase order appears under Purchase orders. Receive it, and Stock goes up by that amount.
@@ -85,7 +85,7 @@ The nightly jobs run at 00:30 Phnom Penh time. To refresh them now, log in as HQ
 Each one is also scripted and timed. With the stack up, from the repo root (set `GATEWAY_PORT` if the gateway isn't on 8080):
 
 ```bash
-python3 scripts/demo/drill.py inventory   # about 10 s
+python3 scripts/demo/drill.py inventory   # about 20 s
 python3 scripts/demo/drill.py analytics   # about 10 s
 python3 scripts/demo/drill.py llm         # about 45 s; afterwards run `briefing` again for Claude's text
 python3 scripts/demo/drill.py dlq         # about 5 s
@@ -97,13 +97,13 @@ The sales drills make real sales at BR-01 (`--branch` to change it). Each drill 
 **Inventory down, stock catches up.**
 
 ```bash
-docker compose stop inventory-worker
+docker compose stop inventory inventory-worker
 ```
 
-Sell something at the POS: the sale succeeds, because Order doesn't wait for Inventory. In Kafka UI → Consumers, the `inventory` group shows lag on `order.completed`. Then:
+Sell something at the POS: the sale succeeds. Order asks Inventory to check and take the stock, gets no answer within half a second, and completes the sale anyway. In Kafka UI → Consumers, the `inventory` group shows lag on `order.completed`. Then:
 
 ```bash
-docker compose start inventory-worker
+docker compose start inventory inventory-worker
 ```
 
 The lag drains and the Stock page shows the lower count within seconds. Each sale is applied once: the movement table has a unique key per order line.
@@ -170,9 +170,9 @@ One Railway project holds one Railway service per Compose service, built from th
 | `admin-relay` | Publishes Admin's outbox events to Kafka (`branch.upserted`). |
 | `catalog` | Products, SKUs, prices and suppliers. |
 | `catalog-relay` | Publishes Catalog's outbox events to Kafka (`product.upserted`, `price.changed`, `supplier_terms.changed`). |
-| `inventory` | Stock levels and movements, purchase orders and goods receipts. |
-| `inventory-worker` | Applies sales, refunds and approved reorders to stock from Kafka, and publishes `stock.adjusted`. |
-| `order` | POS sales and whole-order refunds. It looks up prices itself. |
+| `inventory` | Stock levels and movements, purchase orders and goods receipts. Checks and takes the stock for each sale when Order asks, and refuses a sale or an adjustment that asks for more than is on hand. |
+| `inventory-worker` | Applies refunds and approved reorders to stock from Kafka, and any sale Inventory was not asked about. Publishes `stock.adjusted`. |
+| `order` | POS sales and whole-order refunds. It looks up prices itself and asks Inventory for the stock before it completes a sale. |
 | `order-worker` | Keeps Order's copies of branches, products and prices up to date from Kafka, and publishes `order.completed` and `order.refunded`. |
 | `analytics` | Reports, forecasts, sales alerts, reorder suggestions, briefings and the AI analyst. |
 | `analytics-worker` | Turns sale, refund and stock events into the reporting tables, and publishes `replenishment.approved`. |

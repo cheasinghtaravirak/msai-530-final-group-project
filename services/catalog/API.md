@@ -71,7 +71,7 @@ Both publish `product.upserted` for every SKU of the product, plus `supplier_ter
 
 ## Prices
 
-`PUT /prices/{sku} {"branch_scope": "BR-01", "amount": "0.65", "valid_from": "2026-11-25"}` creates or replaces the row for that `(sku, branch_scope, valid_from)` and publishes `price.changed`. `branch_scope` is `ALL` or a branch ID. Returns the row.
+`PUT /prices/{sku} {"branch_scope": "BR-01", "amount": "0.65", "valid_from": "2026-11-25"}` creates or replaces the row for that `(sku, branch_scope, valid_from)` and publishes `price.changed`. `branch_scope` is `ALL` or a branch ID. `amount` is at least `0.01`: a price of `0.00` is a 400 `VALIDATION_ERROR`. Returns the row.
 
 `GET /prices/{sku}?branch_id=BR-01` (S6) returns today's price by the rule. Order calls it with `X-Service-Token` when a SKU is missing from its cache:
 

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from retail_common.api import ApiError
@@ -84,7 +86,7 @@ def _upsert_skus(product: Product, skus: list[dict]) -> None:
 
 class PriceInputSerializer(serializers.Serializer):
     branch_scope = serializers.RegexField(BRANCH_SCOPE)
-    amount = serializers.DecimalField(**MONEY)
+    amount = serializers.DecimalField(**(MONEY | {"min_value": Decimal("0.01")}))
     valid_from = serializers.DateField()
 
 

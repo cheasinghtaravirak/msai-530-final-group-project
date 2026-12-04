@@ -5,7 +5,7 @@ from django.db import connection, transaction
 
 from retail_common.events import publish_event
 
-from .models import StockLevel
+from .models import MovementReason, StockLevel, StockMovement
 
 MOVE = """
 WITH movement AS (
@@ -77,6 +77,52 @@ def move_stock(
         if row is None:
             return None
         return publish_level(branch_id, sku, qty_delta, cause.reason, row, occurred_at)
+
+
+@dataclass(frozen=True)
+class Shortage:
+    sku: str
+    requested: int
+    on_hand: int
+
+
+class InsufficientStock(Exception):
+    def __init__(self, shortages: list[Shortage]):
+        super().__init__(shortages)
+        self.shortages = shortages
+
+
+def locked_on_hand(branch_id: str, skus) -> dict[str, int]:
+    """Lock the branch's stock rows for these SKUs and return their counts. A SKU with no row is absent.
+
+    Every writer of more than one row calls this first, so they all lock in the database's SKU order and
+    cannot deadlock each other.
+    """
+    rows = StockLevel.objects.select_for_update().filter(branch_id=branch_id, sku__in=list(skus)).order_by("sku")
+    return dict(rows.values_list("sku", "on_hand"))
+
+
+def deduct_sale(order_id: str, branch_id: str, lines: list[dict], occurred_at: datetime | str) -> bool:
+    """Deduct every line or none. False when this order was already deducted. Raises InsufficientStock."""
+    need: dict[str, int] = {}
+    for line in lines:
+        need[line["sku"]] = need.get(line["sku"], 0) + line["qty"]
+    with transaction.atomic():
+        on_hand = locked_on_hand(branch_id, need)
+        sold = StockMovement.objects.filter(source_ref=str(order_id), branch_id=branch_id, reason=MovementReason.SALE)
+        if sold.exists():
+            return False
+        short = [
+            Shortage(sku, need[sku], on_hand.get(sku, 0))
+            for sku in sorted(need)
+            if need[sku] > max(on_hand.get(sku, 0), 0)
+        ]
+        if short:
+            raise InsufficientStock(short)
+        for line in lines:
+            cause = Cause(MovementReason.SALE, str(order_id), line["line_no"])
+            move_stock(branch_id, line["sku"], -line["qty"], cause, occurred_at)
+    return True
 
 
 def change_on_order(branch_id: str, sku: str, delta: int, occurred_at: datetime | str) -> StockLevel:

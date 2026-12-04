@@ -5,7 +5,7 @@ from refs.models import SkuRef
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from stock.ledger import Cause, move_stock
+from stock.ledger import Cause, locked_on_hand, move_stock
 from stock.models import MovementReason
 from stock.views import local_iso, paginated, require_known_skus
 
@@ -108,6 +108,7 @@ class ReceiptsView(APIView):
                     received_at=now,
                 )
                 ReceiptLine.objects.bulk_create(ReceiptLine(receipt=receipt, **line) for line in data["lines"])
+                locked_on_hand(data["branch_id"], {line["sku"] for line in data["lines"]})
                 for position, line in enumerate(data["lines"], start=1):
                     cause = Cause(MovementReason.RECEIPT, str(receipt.receipt_id), position)
                     move_stock(

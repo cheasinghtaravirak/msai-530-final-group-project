@@ -168,7 +168,7 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
 }
 ```
 
-`type` is `REORDER` (with `supplier_id`) or `TRANSFER` (with `source_branch_id`). Transfers are deferred: J5 writes only `REORDER` suggestions. `fallback` is true when the forecast failed and the 28-day average was used instead (design doc §11.2). Those suggestions have `run_id: null`. J5 expires every `PENDING` suggestion before writing new ones, so the list always comes from the latest run.
+`type` is `REORDER` (with `supplier_id`) or `TRANSFER` (with `source_branch_id`). Transfers are deferred: J5 writes only `REORDER` suggestions. `fallback` is true when the forecast failed and the 28-day average was used instead (design doc §11.2). Those suggestions have `run_id: null`. J5 expires every `PENDING` suggestion before writing new ones, so the list always comes from the latest run. J5 makes no suggestions for a `CLOSED` branch.
 
 ### `POST /recommendations/{id}/decision`
 
@@ -176,7 +176,7 @@ The latest successful forecast run for one branch and SKU, with the last 56 days
 {"outcome": "EDITED", "final_qty": 36, "note": "Promo ends Friday"}
 ```
 
-`outcome` is `APPROVED`, `EDITED` or `REJECTED`. `final_qty` is required for `EDITED` and defaults to `suggested_qty` for `APPROVED`; a different `final_qty` with `APPROVED` is a 400 (use `EDITED`). `REJECTED` stores `final_qty` 0 and publishes nothing. A `final_qty` sent in the body is at least 1, and `note` is at most 500 characters. A manager can only decide for their own branches (403). An unknown id returns 404 `NOT_FOUND`. Returns 201:
+`outcome` is `APPROVED`, `EDITED` or `REJECTED`. `final_qty` is required for `EDITED` and defaults to `suggested_qty` for `APPROVED`; a different `final_qty` with `APPROVED` is a 400 (use `EDITED`). `REJECTED` stores `final_qty` 0 and publishes nothing. A `final_qty` sent in the body is from 1 to 100000, and `note` is at most 500 characters. For `EDITED`, when the SKU has supplier terms, `final_qty` must be a multiple of `pack_size` and at least `min_order_qty`, or the request is a 400 `VALIDATION_ERROR` naming the pack size or the minimum in the message and in `details.final_qty`. `APPROVED` and `EDITED` at a branch that is `CLOSED` return 409 `BRANCH_CLOSED`. `REJECTED` is still allowed there. A manager can only decide for their own branches (403). An unknown id returns 404 `NOT_FOUND`. Returns 201:
 
 ```json
 {"recommendation_id": "c0a1…", "outcome": "EDITED", "final_qty": 36, "note": "Promo ends Friday",

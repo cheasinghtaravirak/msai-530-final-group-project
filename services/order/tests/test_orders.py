@@ -48,11 +48,12 @@ def priced_items():
 
 
 @pytest.fixture(autouse=True)
-def catalog_down(monkeypatch):
+def catalog_and_inventory_down(monkeypatch):
     def refuse(*args, **kwargs):
-        raise httpx.ConnectError("catalog is down")
+        raise httpx.ConnectError("service is down")
 
     monkeypatch.setattr(orders.httpx, "get", refuse)
+    monkeypatch.setattr(orders.httpx, "post", refuse)
 
 
 def sale(lines=None, paid="4.90", order_id=None, branch_id=BRANCH):
@@ -299,3 +300,69 @@ def test_a_sku_longer_than_40_characters_is_refused(cashier):
 
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def inventory_answers(monkeypatch, status_code, body):
+    asked = []
+
+    def inventory(url, json, **kwargs):
+        asked.append((url, json))
+        return httpx.Response(status_code, json=body, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(orders.httpx, "post", inventory)
+    return asked
+
+
+def test_a_sale_inventory_refuses_leaves_no_order_and_no_event(cashier, monkeypatch):
+    shortages = [{"sku": COLA, "requested": 6, "on_hand": 5}, {"sku": BREAD, "requested": 1, "on_hand": 0}]
+    refusal = {"error": {"code": "INSUFFICIENT_STOCK", "message": "", "details": {"shortages": shortages}}}
+    asked = inventory_answers(monkeypatch, 409, refusal)
+    body = sale(lines=[{"sku": COLA, "qty": 4}, {"sku": BREAD, "qty": 1}, {"sku": COLA, "qty": 2}], paid="11.70")
+
+    response = cashier.post("/orders", body, format="json")
+
+    assert response.status_code == 409
+    assert response.json()["error"] == {
+        "code": "INSUFFICIENT_STOCK",
+        "message": "Only 5 of Test cola in stock, 6 asked for",
+        "details": {"sku": COLA, "requested": 6, "on_hand": 5, "shortages": shortages},
+    }
+    [(url, sent)] = asked
+    assert url == f"{settings.INVENTORY_URL}/internal/sales"
+    assert (sent["order_id"], sent["branch_id"]) == (body["order_id"], BRANCH)
+    assert sent["lines"] == [
+        {"line_no": 1, "sku": COLA, "qty": 4},
+        {"line_no": 2, "sku": BREAD, "qty": 1},
+        {"line_no": 3, "sku": COLA, "qty": 2},
+    ]
+    assert not SalesOrder.objects.filter(pk=body["order_id"]).exists()
+    assert events("order.completed", body["order_id"]) == []
+
+
+def test_an_empty_shelf_is_named_in_the_refusal(cashier, monkeypatch):
+    shortages = [{"sku": BREAD, "requested": 1, "on_hand": 0}]
+    refusal = {"error": {"code": "INSUFFICIENT_STOCK", "message": "", "details": {"shortages": shortages}}}
+    inventory_answers(monkeypatch, 409, refusal)
+
+    response = cashier.post("/orders", sale(lines=[{"sku": BREAD, "qty": 1}], paid="1.50"), format="json")
+
+    assert response.json()["error"]["message"] == "No Test bread in stock"
+
+
+@pytest.mark.parametrize("status_code", [200, 403, 404, 409, 500, 503])
+def test_a_sale_goes_through_when_inventory_does_not_refuse_it(cashier, monkeypatch, status_code):
+    other_error = {"error": {"code": "SOMETHING_ELSE", "message": "", "details": {}}}
+    inventory_answers(monkeypatch, status_code, {"deducted": True} if status_code == 200 else other_error)
+    body = sale()
+
+    response = cashier.post("/orders", body, format="json")
+
+    assert response.status_code == 201
+    assert len(events("order.completed", body["order_id"])) == 1
+
+
+def test_a_sale_goes_through_when_inventory_cannot_be_reached(cashier):
+    body = sale()
+
+    assert cashier.post("/orders", body, format="json").status_code == 201
+    assert len(events("order.completed", body["order_id"])) == 1

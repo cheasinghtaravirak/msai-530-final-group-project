@@ -38,8 +38,28 @@ REQUIRED = {
         "inventory", "tests/test_stock.py", "test_a_sale_writes_one_sale_movement_per_line_and_can_go_negative"),
     "Inventory: UNIQUE blocks a double deduction": (
         "inventory", "tests/test_stock.py", "test_the_same_sale_redelivered_under_a_new_event_id_deducts_once"),
-    "Inventory: stock can go negative": (
+    "Inventory: the order.completed path never refuses a sale": (
         "inventory", "tests/test_stock.py", "test_a_sale_writes_one_sale_movement_per_line_and_can_go_negative"),
+    "Inventory: S9 refuses a sale above the stock on hand and writes nothing": (
+        "inventory", "tests/test_stock.py", "test_a_sale_above_the_stock_on_hand_is_refused_and_writes_nothing"),
+    "Inventory: S9 and order.completed deduct a sale once": (
+        "inventory", "tests/test_stock.py", "test_a_sale_within_stock_is_deducted_once_whatever_repeats_it"),
+    "Inventory: an adjustment cannot take stock below zero": (
+        "inventory", "tests/test_stock.py", "test_an_adjustment_cannot_take_stock_below_zero"),
+    "Order: a refused sale leaves no order and no event": (
+        "order", "tests/test_orders.py", "test_a_sale_inventory_refuses_leaves_no_order_and_no_event"),
+    "Order: a sale goes through when Inventory cannot be reached": (
+        "order", "tests/test_orders.py", "test_a_sale_goes_through_when_inventory_cannot_be_reached"),
+    "Catalog: a selling price must be above 0.00": (
+        "catalog", "tests/test_prices.py", "test_a_selling_price_must_be_above_zero"),
+    "Analytics: an edited reorder fits the supplier's pack and minimum": (
+        "analytics", "tests/test_replenishment.py", "test_an_edited_quantity_must_fit_the_suppliers_pack_and_minimum"),
+    "Analytics: a closed branch cannot order": (
+        "analytics", "tests/test_replenishment.py", "test_a_closed_branch_cannot_order_but_can_reject"),
+    "Admin: an HQ admin cannot disable themselves": (
+        "admin", "tests/test_branches.py", "test_an_admin_cannot_disable_their_own_account"),
+    "Admin: an HQ admin cannot revoke their own admin role": (
+        "admin", "tests/test_branches.py", "test_an_admin_cannot_revoke_their_own_admin_role"),
     "Inventory: E8 twice gives one PO": (
         "inventory", "tests/test_purchasing.py", "test_an_approved_reorder_becomes_one_po_and_raises_on_order"),
     "Analytics: fact insert is idempotent": (

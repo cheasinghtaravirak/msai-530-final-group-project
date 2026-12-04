@@ -1,6 +1,6 @@
 """Failure drills for the demo (implementation plan §11), each timed. Run from the repo root with the stack up:
 
-    python3 scripts/demo/drill.py inventory   # Inventory consumer down: sales go on, stock catches up
+    python3 scripts/demo/drill.py inventory   # Inventory down: sales go on unchecked, stock catches up
     python3 scripts/demo/drill.py analytics   # Analytics consumer down: "today so far" catches up
     python3 scripts/demo/drill.py llm         # no Claude token: the briefing falls back to the template
     python3 scripts/demo/drill.py dlq         # a malformed event goes to order.completed.dlq, consumers go on
@@ -114,19 +114,25 @@ class Branch:
 def inventory(args) -> None:
     shop = Branch(args.base_url, args.branch)
     before = shop.on_hand()
-    compose("stop", "inventory-worker")
-    step("stopped inventory-worker (Inventory's Kafka consumer)")
+    compose("stop", "inventory", "inventory-worker")
+    step("stopped inventory and inventory-worker (Inventory's API and Kafka consumer)")
     try:
         shop.sell()
         shop.sell()
+        step("both sales went through: Order could not ask Inventory, so it sold without the stock check")
         wait_for("inventory group shows lag 2 on order.completed", lambda: lag("inventory", "order.completed"),
                  lambda n: n >= 2)  # fmt: skip
-        assert shop.on_hand() == before, "stock must not move while the consumer is down"
-        step(f"stock still {before}: the sales went through without Inventory")
     finally:
-        compose("start", "inventory-worker")
-        step("started inventory-worker")
-    wait_for(f"stock caught up: {before} -> {before - 2}", shop.on_hand, lambda n: n == before - 2)
+        compose("start", "inventory", "inventory-worker")
+        step("started inventory and inventory-worker")
+
+    def on_hand_once_up() -> int | None:
+        try:
+            return shop.on_hand()
+        except SystemExit:  # 502 until the gateway resolves the restarted container
+            return None
+
+    wait_for(f"stock caught up: {before} -> {before - 2}", on_hand_once_up, lambda n: n == before - 2)
     wait_for("inventory lag back to 0", lambda: lag("inventory", "order.completed"), lambda n: n == 0)
 
 

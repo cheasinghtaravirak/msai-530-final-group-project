@@ -1,5 +1,6 @@
 import pytest
 from accounts.models import AppUser, Branch, RoleGrant, Shop
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from retail_common.auth import HQ_ADMIN, TokenUser
@@ -59,3 +60,40 @@ def test_a_branch_time_zone_other_than_the_business_zone_is_refused(hq, zone):
     assert (patched.status_code, created.status_code) == (400, 400)
     assert Branch.objects.get(pk="BR-9904").timezone == "Asia/Phnom_Penh"
     assert not Branch.objects.filter(pk="BR-9905").exists()
+
+
+def admin_client(user):
+    client = APIClient()
+    client.force_authenticate(TokenUser(id=str(user.user_id), roles=[{"role": HQ_ADMIN, "branch_id": None}]))
+    return client
+
+
+def test_an_admin_cannot_disable_their_own_account():
+    me = AppUser.objects.create(email="test.admin@example.com", full_name="Test", password_hash="x")
+    other = AppUser.objects.create(email="test.other@example.com", full_name="Test", password_hash="x")
+    client = admin_client(me)
+
+    response = client.patch(f"/users/{me.user_id}", {"status": "DISABLED"}, format="json")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CANNOT_DISABLE_SELF"
+    me.refresh_from_db()
+    assert me.status == "ACTIVE"
+    assert client.patch(f"/users/{other.user_id}", {"status": "DISABLED"}, format="json").status_code == 200
+
+
+def test_an_admin_cannot_revoke_their_own_admin_role():
+    me = AppUser.objects.create(email="test.admin@example.com", full_name="Test", password_hash="x")
+    other = AppUser.objects.create(email="test.other@example.com", full_name="Test", password_hash="x")
+    mine = RoleGrant.objects.create(user=me, role_code=HQ_ADMIN)
+    theirs = RoleGrant.objects.create(user=other, role_code=HQ_ADMIN)
+    old = RoleGrant.objects.create(user=me, role_code=HQ_ADMIN, revoked_at=timezone.now())
+    client = admin_client(me)
+
+    assert client.delete(f"/users/{me.user_id}/roles/{old.grant_id}").status_code == 204
+    response = client.delete(f"/users/{me.user_id}/roles/{mine.grant_id}")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CANNOT_REVOKE_OWN_ADMIN"
+    assert me.active_grants().filter(role_code=HQ_ADMIN).exists()
+    assert client.delete(f"/users/{other.user_id}/roles/{theirs.grant_id}").status_code == 204

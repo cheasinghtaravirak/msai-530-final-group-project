@@ -152,6 +152,10 @@ class UserDetailView(APIView):
     def patch(self, request, user_id):
         serializer = UserSerializer(get_object_or_404(AppUser, pk=user_id), data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        if str(user_id) == str(request.user.id) and serializer.validated_data.get("status") == AppUser.Status.DISABLED:
+            raise ApiError(
+                "CANNOT_DISABLE_SELF", "You cannot disable your own account", status=status.HTTP_409_CONFLICT
+            )
         serializer.save()
         return Response(serializer.data)
 
@@ -176,6 +180,10 @@ class UserRoleDetailView(APIView):
 
     def delete(self, request, user_id, grant_id):
         grant = get_object_or_404(RoleGrant, pk=grant_id, user_id=user_id)
+        if str(user_id) == str(request.user.id) and grant.role_code == HQ_ADMIN and grant.revoked_at is None:
+            raise ApiError(
+                "CANNOT_REVOKE_OWN_ADMIN", "You cannot revoke your own HQ admin role", status=status.HTTP_409_CONFLICT
+            )
         if grant.revoked_at is None:
             grant.revoked_at = timezone.now()
             grant.save(update_fields=["revoked_at"])

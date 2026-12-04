@@ -16,10 +16,13 @@ sequenceDiagram
   opt price missing from price_cache
     O->>C: GET /prices/{sku}?branch_id= (S6, 300 ms)
   end
+  O->>I: POST /internal/sales (S9, 500 ms)
+  I->>I: enough on hand? deduct each line, write movement
+  I-->>O: taken, or 409 INSUFFICIENT_STOCK (sale refused)
   O->>O: save order COMPLETED + outbox row (one transaction)
   O-->>P: 201 receipt
-  O-)Q: order.completed (E5)
-  Q-)I: deduct each line, write movement
   I-)Q: stock.adjusted (E7)
+  O-)Q: order.completed (E5)
+  Q-)I: already deducted by S9, nothing to do
   Q-)A: fact_sales_line SALE rows, mark day dirty
   Q-)A: update stock_current
