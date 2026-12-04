@@ -141,6 +141,9 @@ class AdjustmentsView(APIView):
         with transaction.atomic():
             if data["qty_delta"] < 0:
                 on_hand = locked_on_hand(data["branch_id"], [data["sku"]]).get(data["sku"], 0)
+                # A copy of this adjustment may have committed while this one waited for the lock.
+                if replay := replayed_adjustment(adjustment_id, data["branch_id"]):
+                    return replay
                 if on_hand + data["qty_delta"] < 0:
                     raise ApiError(
                         "INSUFFICIENT_STOCK",

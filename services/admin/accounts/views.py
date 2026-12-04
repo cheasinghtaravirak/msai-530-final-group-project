@@ -180,7 +180,7 @@ class UserRoleDetailView(APIView):
 
     def delete(self, request, user_id, grant_id):
         grant = get_object_or_404(RoleGrant, pk=grant_id, user_id=user_id)
-        if str(user_id) == str(request.user.id) and grant.role_code == HQ_ADMIN:
+        if str(user_id) == str(request.user.id) and grant.role_code == HQ_ADMIN and grant.revoked_at is None:
             raise ApiError(
                 "CANNOT_REVOKE_OWN_ADMIN", "You cannot revoke your own HQ admin role", status=status.HTTP_409_CONFLICT
             )

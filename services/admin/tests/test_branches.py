@@ -1,5 +1,6 @@
 import pytest
 from accounts.models import AppUser, Branch, RoleGrant, Shop
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from retail_common.auth import HQ_ADMIN, TokenUser
@@ -86,8 +87,10 @@ def test_an_admin_cannot_revoke_their_own_admin_role():
     other = AppUser.objects.create(email="test.other@example.com", full_name="Test", password_hash="x")
     mine = RoleGrant.objects.create(user=me, role_code=HQ_ADMIN)
     theirs = RoleGrant.objects.create(user=other, role_code=HQ_ADMIN)
+    old = RoleGrant.objects.create(user=me, role_code=HQ_ADMIN, revoked_at=timezone.now())
     client = admin_client(me)
 
+    assert client.delete(f"/users/{me.user_id}/roles/{old.grant_id}").status_code == 204
     response = client.delete(f"/users/{me.user_id}/roles/{mine.grant_id}")
 
     assert response.status_code == 409

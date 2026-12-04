@@ -93,7 +93,11 @@ class InsufficientStock(Exception):
 
 
 def locked_on_hand(branch_id: str, skus) -> dict[str, int]:
-    """Lock the branch's stock rows for these SKUs in SKU order, as every writer does. A SKU with no row is absent."""
+    """Lock the branch's stock rows for these SKUs and return their counts. A SKU with no row is absent.
+
+    Every writer of more than one row calls this first, so they all lock in the database's SKU order and
+    cannot deadlock each other.
+    """
     rows = StockLevel.objects.select_for_update().filter(branch_id=branch_id, sku__in=list(skus)).order_by("sku")
     return dict(rows.values_list("sku", "on_hand"))
 
@@ -115,7 +119,7 @@ def deduct_sale(order_id: str, branch_id: str, lines: list[dict], occurred_at: d
         ]
         if short:
             raise InsufficientStock(short)
-        for line in sorted(lines, key=lambda line: (line["sku"], line["line_no"])):
+        for line in lines:
             cause = Cause(MovementReason.SALE, str(order_id), line["line_no"])
             move_stock(branch_id, line["sku"], -line["qty"], cause, occurred_at)
     return True
