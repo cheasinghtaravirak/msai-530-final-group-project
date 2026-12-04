@@ -95,6 +95,9 @@ function failedAction(error: unknown): SaleAction {
   if ((error.code === "PRICE_UNAVAILABLE" || error.code === "ITEM_NOT_FOUND") && details.sku) {
     return { type: "failed", failure: { kind: "item", sku: details.sku, message: error.message } };
   }
+  if (error.code === "INSUFFICIENT_STOCK" && details.sku) {
+    return { type: "failed", failure: { kind: "item", sku: details.sku, message: error.message, outOfStock: true } };
+  }
   return { type: "failed", failure: { kind: "error", message: error.message } };
 }
 
@@ -381,8 +384,14 @@ function FailureAlert({ failure }: { failure: Failure }) {
       );
     case "item":
       return (
-        <Alert color="red" title={`Can't sell ${failure.sku}`}>
-          {sentence(failure.message)} Remove it from the cart and complete the sale again.
+        <Alert
+          color="red"
+          title={failure.outOfStock ? `Not enough ${failure.sku} in stock` : `Can't sell ${failure.sku}`}
+        >
+          {sentence(failure.message)}{" "}
+          {failure.outOfStock
+            ? "Lower the quantity, or remove it, and complete the sale again."
+            : "Remove it from the cart and complete the sale again."}
         </Alert>
       );
     case "error":
