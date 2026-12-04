@@ -15,8 +15,7 @@ from retail_common.api import ApiError
 from retail_common.auth import BRANCH_MANAGER, HQ_ADMIN, HasRole, require_branch_access
 
 from .analyst import Scope, ask
-from .briefing import explain
-from .models import AiBriefing
+from .briefing import explain, stored_briefing
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +37,7 @@ class BriefingView(APIView):
         query.is_valid(raise_exception=True)
         params = query.validated_data
         day = params.get("date", timezone.localdate())
-        briefing = AiBriefing.objects.filter(branch_id=params["branch_id"], briefing_date=day).first()
+        briefing = stored_briefing(params["branch_id"], day)
         if briefing is None:
             raise ApiError("NOT_FOUND", f"No briefing for {day} yet", status=status.HTTP_404_NOT_FOUND)
         return Response(

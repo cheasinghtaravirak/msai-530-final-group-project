@@ -10,6 +10,7 @@ from .models import (
     AggSalesDaily,
     AggSalesMonthly,
     DimBranch,
+    DimProduct,
     DirtyDay,
     FactSalesLine,
     FactStockDaily,
@@ -195,4 +196,57 @@ def monthly_sales(branch_id: str | None, first: str, last: str) -> list[dict]:
             "status": Status.PROVISIONAL if r["provisional"] else Status.FINAL,
         }
         for r in rows
+    ]
+
+
+def branch_compare(month: str) -> list[dict]:
+    """One row per branch for a YYYY-MM month, biggest revenue first, with growth vs the same month last year."""
+    year, number = map(int, month.split("-"))
+    first, last = month_bounds(month)
+    last_year = dict(
+        AggSalesMonthly.objects.filter(month=f"{year - 1}-{number:02d}").values_list("branch_id", "revenue")
+    )
+    names = dict(DimBranch.objects.values_list("branch_id", "name"))
+    stockouts = dict(
+        FactStockDaily.objects.filter(stock_date__range=(first, last), stockout_flag=True)
+        .values("branch_id")
+        .annotate(n=Count("sku"))
+        .values_list("branch_id", "n")
+    )
+    return [
+        {
+            "branch_id": m.branch_id,
+            "name": names.get(m.branch_id, ""),
+            "revenue": f"{m.revenue:.2f}",
+            "units": m.units,
+            "orders": m.orders,
+            "avg_basket": f"{m.avg_basket:.2f}",
+            "growth_vs_last_year": (
+                f"{m.revenue / last_year[m.branch_id] - 1:.3f}" if last_year.get(m.branch_id) else None
+            ),
+            "stockout_days": stockouts.get(m.branch_id, 0),
+            "status": m.status,
+        }
+        for m in AggSalesMonthly.objects.filter(month=month).order_by("-revenue", "branch_id")
+    ]
+
+
+def top_skus(branch_id: str | None, first: date, last: date, limit: int) -> list[dict]:
+    """Best sellers by revenue over closed days; branch_id None is the company."""
+    sales = AggSalesDaily.objects.filter(sale_date__range=(first, last))
+    if branch_id:
+        sales = sales.filter(branch_id=branch_id)
+    top = list(
+        sales.values("sku").annotate(units=Sum("units"), revenue=Sum("revenue")).order_by("-revenue", "sku")[:limit]
+    )
+    products = {p.sku: p for p in DimProduct.objects.filter(sku__in=[t["sku"] for t in top])}
+    return [
+        {
+            "sku": t["sku"],
+            "name": products[t["sku"]].name if t["sku"] in products else "",
+            "category_name": products[t["sku"]].category_name if t["sku"] in products else "",
+            "units": t["units"],
+            "revenue": f"{t['revenue']:.2f}",
+        }
+        for t in top
     ]

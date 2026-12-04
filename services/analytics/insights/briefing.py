@@ -133,6 +133,11 @@ def briefing_input(branch_id: str | None, today: date) -> tuple[dict, ForecastRu
     return data, run
 
 
+def stored_briefing(branch_id: str, day: date) -> AiBriefing | None:
+    """The briefing J7 stored for a branch, or for the company when branch_id is COMPANY_BRANCH_ID."""
+    return AiBriefing.objects.filter(branch_id=branch_id, briefing_date=day).first()
+
+
 # ---------------------------------------------------------------- briefing-v1
 
 
